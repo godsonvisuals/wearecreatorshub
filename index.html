@@ -768,14 +768,12 @@ function doSignIn(google){
  const email=document.getElementById('si-email').value.trim();
  if(!google&&email&&!email.includes('@')){alert('Correct email podunga');return}
  try{localStorage.setItem('wach_user',JSON.stringify({name,role:siRole}))}catch(e){}
- applyUser();
+ applyUser();showHome();}
 function publishDone(){
  const link=document.getElementById('pub-link').value.trim();
  document.getElementById('pub-msg').textContent=link?'Work published ✦ Feed-la varum.':'Work link paste pannunga — Drive / YouTube / Vimeo link venum.';
 }
 addEventListener('DOMContentLoaded',()=>{document.getElementById('pubcat').innerHTML=cats.slice(1).map(c=>'<option>'+c+'</option>').join('')});
-showHome();
-}
 function applyUser(){
  try{const u=JSON.parse(localStorage.getItem('wach_user'));if(!u)return;
  document.getElementById('signinBtn').textContent=u.name.split(' ')[0]+' · '+u.role;
