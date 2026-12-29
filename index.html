@@ -663,7 +663,7 @@ function openProfile(name){const c=CREATORS.find(x=>x[0]===name)||CREATORS[0];
   <article class="card s4" onclick="openWork(${w.id})"><div class="thumb"><div class="bg" style="background-image:url(${w.g});background-size:cover;background-position:center"></div><div class="dur">${w.d}</div></div>
   <div class="info"><div class="tag">${w.tag}</div><h3>${w.t}</h3></div></article>`).join('')}</div>`;
  showView('view-profile')}
-addEventListener('DOMContentLoaded',()=>{document.getElementById('pubcat').innerHTML=cats.slice(1).map(c=>`<option>${c}</option>`).join('');
+addEventListener('DOMContentLoaded',()=>{document.getElementById('pubcat').innerHTML=cats.slice(1).map(c=>`<option>${c}</option>`).join('')});
 document.querySelectorAll('.publish').forEach(b=>{if(b.textContent.includes('Publish Work')&&!b.closest('.view'))b.onclick=()=>showView('view-publish')});
 
 
@@ -773,7 +773,7 @@ function publishDone(){
  const link=document.getElementById('pub-link').value.trim();
  document.getElementById('pub-msg').textContent=link?'Work published ✦ Feed-la varum.':'Work link paste pannunga — Drive / YouTube / Vimeo link venum.';
 }
-addEventListener('DOMContentLoaded',()=>{document.getElementById('pubcat').innerHTML=cats.slice(1).map(c=>'<option>'+c+'</option>').join('');
+addEventListener('DOMContentLoaded',()=>{document.getElementById('pubcat').innerHTML=cats.slice(1).map(c=>'<option>'+c+'</option>').join('')});
 showHome();
 }
 function applyUser(){
