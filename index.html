@@ -606,7 +606,7 @@ function render(){
 const ICONS={"Video Editing":"✂","AI Commercials":"✦","Animation":"◐","Design":"◆","Wedding Films":"♥","Music Video":"♪","Photography":"◎","Motion Graphics":"➤","Color Grading":"◑","Thumbnail Design":"▣","3D & VFX":"⬡","Web Design":"▤","Art":"✎","Script Writing":"✒"};
 function renderSide(){
  document.getElementById('sidecats').innerHTML=cats.slice(1).map(c=>`<div class="side-item ${c===activeCat?'on':''}" onclick="setCat('${c}')"><span class="ic">${ICONS[c]||'•'}</span>${c}</div>`).join('');
- document.getElementById('sidecreators').innerHTML=CREATORS.slice(0,5).map(c=>`<div class="side-creator"><div class="avatar">${c[2]}</div><div><b>${c[0]}</b><span>${c[1]}</span></div>${c[3]?'<div class="avail" style="margin-left:auto"></div>':''}</div>`).join('');
+ document.getElementById('sidecreators').innerHTML=CREATORS.slice(0,5).map(c=>`<div class="side-creator" onclick="openProfile('${c[0]}')"><div class="avatar">${c[2]}</div><div><b>${c[0]}</b><span>${c[1]}</span></div>${c[3]?'<div class="avail" style="margin-left:auto"></div>':''}</div>`).join('');
 }
 const _setCat=setCat; setCat=function(c){_setCat(c);renderSide()};
 renderSide();
@@ -663,7 +663,7 @@ function openProfile(name){const c=CREATORS.find(x=>x[0]===name)||CREATORS[0];
   <article class="card s4" onclick="openWork(${w.id})"><div class="thumb"><div class="bg" style="background-image:url(${w.g});background-size:cover;background-position:center"></div><div class="dur">${w.d}</div></div>
   <div class="info"><div class="tag">${w.tag}</div><h3>${w.t}</h3></div></article>`).join('')}</div>`;
  showView('view-profile')}
-document.getElementById('pubcat').innerHTML=cats.slice(1).map(c=>`<option>${c}</option>`).join('');
+addEventListener('DOMContentLoaded',()=>{document.getElementById('pubcat').innerHTML=cats.slice(1).map(c=>`<option>${c}</option>`).join('');
 document.querySelectorAll('.publish').forEach(b=>{if(b.textContent.includes('Publish Work')&&!b.closest('.view'))b.onclick=()=>showView('view-publish')});
 
 
@@ -767,8 +767,14 @@ function doSignIn(google){
  const name=google?'Prabhu A. Godson':(document.getElementById('si-name').value.trim()||'Prabhu A. Godson');
  const email=document.getElementById('si-email').value.trim();
  if(!google&&email&&!email.includes('@')){alert('Correct email podunga');return}
- localStorage.setItem('wach_user',JSON.stringify({name,role:siRole}));
- applyUser();showHome();
+ try{localStorage.setItem('wach_user',JSON.stringify({name,role:siRole}))}catch(e){}
+ applyUser();
+function publishDone(){
+ const link=document.getElementById('pub-link').value.trim();
+ document.getElementById('pub-msg').textContent=link?'Work published ✦ Feed-la varum.':'Work link paste pannunga — Drive / YouTube / Vimeo link venum.';
+}
+addEventListener('DOMContentLoaded',()=>{document.getElementById('pubcat').innerHTML=cats.slice(1).map(c=>'<option>'+c+'</option>').join('');
+showHome();
 }
 function applyUser(){
  try{const u=JSON.parse(localStorage.getItem('wach_user'));if(!u)return;
@@ -815,7 +821,7 @@ applyUser();
  <div class="field"><label>My contribution</label><input placeholder="e.g. Direction &amp; Editing"></div>
  <div class="field"><label>Credits — tag hub creators / company</label><input placeholder="@creatorname, @companyname — avanga profile tag aagum"></div>
  <div class="field"><label>About this work</label><textarea rows="3" placeholder="Client, tools, result..."></textarea></div>
- <button class="publish" onclick="alert('Work published — demo')">Publish Work</button>
+ <button class="publish" onclick="publishDone()">Publish Work</button><p id="pub-msg" style="color:#C8F539;margin-top:14px"></p>
 </section>
 <section class="view" id="view-earnings">
  <button class="back" onclick="showHome()">← Back</button>
