@@ -613,7 +613,7 @@ function renderTiles(){
  document.getElementById('cattiles').innerHTML=tiles.map((t,i)=>`<div class="cattile2 ${t[0]===activeCat&&i>2?'on':''}" onclick="setCat('${t[0]}')"><div class="bg" style="background-image:url(${IMGS[i%IMGS.length]})"></div><span>${t[1]}</span></div>`).join('');
 }
 const _sc2=setCat; setCat=function(c){_sc2(c);renderTiles()};
-renderTiles();
+renderTiles();renderChips();render();
 
 
 function showView(id){document.body.classList.add('viewing');document.querySelectorAll('.view').forEach(v=>v.classList.remove('on'));
