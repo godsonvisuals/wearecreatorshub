@@ -654,7 +654,7 @@ function openWork(i){const w=works[i];
  <button class="talk" onclick="openProfile('${w.c}')">View Profile</button>
  <button class="publish" onclick="openDiscuss('${w.c}')">Discuss a Project</button></div>`;
  document.getElementById('view-work').innerHTML+=`
- <div style="max-width:760px;margin-top:26px;border:1px dashed var(--line);border-radius:16px;padding:22px;color:var(--muted);font-size:14px;line-height:1.7">▶ Creator oda Drive / YouTube / Vimeo link inga dhaan play aagum. Veliya divert aagadhu. Namakku server-um thevai illa.</div>`+`
+ <div style="max-width:760px;margin-top:26px;border:1px dashed var(--line);border-radius:16px;padding:22px;color:var(--muted);font-size:14px;line-height:1.7">▶ The creator's Drive / YouTube / Vimeo link plays right here — no redirecting away, no server needed.</div>`+`
  <div class="credits"><h3>Credits</h3>
   <div class="credit-row"><div class="avatar">${w.a}</div><div><b>${w.c}</b><span>Direction &amp; Editing</span></div><button class="credit-tag" onclick="openProfile('${w.c}')">@${w.c.replace(/[^A-Za-z]/g,'').toLowerCase()}</button></div>
   <div class="credit-row"><div class="avatar">S</div><div><b>Sample Colorist</b><span>Colour Grading</span></div><button class="credit-tag" onclick="openProfile('Priya Menon')">@priyamenon</button></div>
@@ -684,7 +684,7 @@ function openSafe(name){
  <div class="tag">SAFESTART ✦</div>
  <h2>Start safe with <em>${name}</em></h2>
  <div class="safe-card">
-  <div class="field"><label>Enna venum? (Brief)</label><input id="safe-brief" placeholder="e.g. En shop-ku oru 30 second ad reel"></div>
+  <div class="field"><label>Project brief</label><input id="safe-brief" placeholder="e.g. A 30-second ad reel for my shop"></div>
   <div style="display:flex;gap:16px;flex-wrap:wrap">
    <div class="field" style="flex:1;min-width:180px"><label>Budget</label><input id="safe-budget" value="₹5,000"></div>
    <div class="field" style="flex:1;min-width:180px"><label>Revisions included</label><select id="safe-rev"><option>1 revision</option><option selected>2 revisions</option><option>3 revisions</option></select></div>
@@ -697,8 +697,8 @@ function openSafe(name){
    <div class="safe-step"><b>04</b><span>Money released<br>creator paid</span></div>
   </div>
   <div class="lockrow"><div><b>Platform fee: 5% only</b><br><span>Creator-ku full amount. Fee client side-la dhaan. Publish &amp; Connect free.</span></div><b style="color:#C8F539" id="feeamt">₹250</b></div>
-  <div class="lockrow"><div><b>🔒 Advance locked</b><br><span>Work approve pannina dhaan release aagum. Rendu perukum safe.</span></div><b style="color:#C8F539" id="lockamt">₹2,500</b></div>
-  <p style="color:var(--muted);font-size:12.5px;text-align:center;margin-bottom:14px">Prototype — real payment innum illa. Launch-la secure payment gateway varum.</p><button class="publish" style="width:100%;padding:17px;font-size:16px" onclick="safeDone('${name}')">Lock Advance &amp; Start ✦</button>
+  <div class="lockrow"><div><b>🔒 Advance locked</b><br><span>Released only after you approve the work. Safe for both sides.</span></div><b style="color:#C8F539" id="lockamt">₹2,500</b></div>
+  <p style="color:var(--muted);font-size:12.5px;text-align:center;margin-bottom:14px">Prototype — secure payments arrive at launch.</p><button class="publish" style="width:100%;padding:17px;font-size:16px" onclick="safeDone('${name}')">Lock Advance &amp; Start ✦</button>
  </div>`;
  showView('view-safe');
  document.getElementById('safe-budget').addEventListener('input',e=>{
@@ -708,13 +708,13 @@ function openSafe(name){
 function safeDone(name){
  const brief=document.getElementById('safe-brief').value.trim();
  const budget=parseInt(document.getElementById('safe-budget').value.replace(/[^0-9]/g,''))||0;
- if(!brief){alert('Brief ezhudhunga — enna venum nu sollunga');return}
- if(budget<500){alert('Budget minimum ₹500 irukanum');return}
+ if(!brief){alert('Please describe your project brief');return}
+ if(budget<500){alert('Minimum budget is ₹500');return}
  document.getElementById('view-safe').innerHTML=`<button class="back" onclick="showHome()">← Back to feed</button>
  <div style="text-align:center;padding:70px 0">
   <div style="font-size:64px;color:#C8F539">✦</div>
   <h2>SafeStart <em>locked.</em></h2>
-  <p style="color:var(--muted);margin:20px auto 34px;max-width:460px;line-height:1.75">Advance safe-a lock aachu. ${name} work start pannuvaanga. Delivery approve pannina money release aagum.</p>
+  <p style="color:var(--muted);margin:20px auto 34px;max-width:460px;line-height:1.75">Your advance is safely locked. ${name} will start the work. Payment releases after you approve the delivery.</p>
   <button class="publish" onclick="showView('view-messages')">Open Messages</button>
  </div>`;
  showView('view-safe')}
@@ -732,29 +732,29 @@ function openDiscuss(name){
  <div class="tag">PROJECT ENQUIRY</div>
  <h2>Discuss with <em>${name}</em></h2>
  <div class="safe-card">
-  <div class="field"><label>Ungaluku enna venum?</label><input id="dq-need" placeholder="e.g. En restaurant-ku oru ad film"></div>
+  <div class="field"><label>What do you need?</label><input id="dq-need" placeholder="e.g. An ad film for my restaurant"></div>
   <div style="display:flex;gap:16px;flex-wrap:wrap">
    <div class="field" style="flex:1;min-width:180px"><label>Budget range</label><select id="dq-budget"><option>₹2,000 – ₹5,000</option><option selected>₹5,000 – ₹15,000</option><option>₹15,000 – ₹50,000</option><option>₹50,000+</option></select></div>
-   <div class="field" style="flex:1;min-width:180px"><label>Eppo venum?</label><select><option>This week</option><option selected>2 weeks</option><option>1 month</option></select></div>
+   <div class="field" style="flex:1;min-width:180px"><label>When do you need it?</label><select><option>This week</option><option selected>2 weeks</option><option>1 month</option></select></div>
   </div>
-  <div class="field"><label>Message</label><input id="dq-msg" placeholder="Ungaloda idea sollunga..."></div>
+  <div class="field"><label>Message</label><input id="dq-msg" placeholder="Tell us your idea..."></div>
   <div class="safe-steps">
-   <div class="safe-step"><b>01</b><span>Enquiry anuppunga</span></div>
-   <div class="safe-step"><b>02</b><span>Creator-oda discuss</span></div>
-   <div class="safe-step"><b>03</b><span>Quotation varum</span></div>
-   <div class="safe-step"><b>04</b><span>SafeStart-la start</span></div>
+   <div class="safe-step"><b>01</b><span>Send enquiry</span></div>
+   <div class="safe-step"><b>02</b><span>Discuss with creator</span></div>
+   <div class="safe-step"><b>03</b><span>Get quotation</span></div>
+   <div class="safe-step"><b>04</b><span>Start with SafeStart</span></div>
   </div>
   <button class="publish" style="width:100%;padding:17px;font-size:16px" onclick="discussDone('${name}')">Send Enquiry ✦</button>
-  <p style="color:var(--muted);font-size:12.5px;text-align:center;margin-top:14px">Payment ippo illa. First pesalam, apram dhaan SafeStart.</p>
+  <p style="color:var(--muted);font-size:12.5px;text-align:center;margin-top:14px">No payment now. Discuss first, then start with SafeStart.</p>
  </div>`;
  showView('view-discuss')}
 function discussDone(name){
- if(!document.getElementById('dq-need').value.trim()){alert('Enna venum nu sollunga');return}
+ if(!document.getElementById('dq-need').value.trim()){alert('Please tell us what you need');return}
  document.getElementById('view-discuss').innerHTML=`<button class="back" onclick="showHome()">← Back to feed</button>
  <div style="text-align:center;padding:70px 0">
   <div style="font-size:56px;color:#C8F539">*</div>
   <h2>Enquiry <em>sent.</em></h2>
-  <p style="color:var(--muted);margin:20px auto 34px;max-width:460px;line-height:1.75">${name} unga enquiry paapaanga. Discuss panni quotation anuppuvaanga. Accept pannina SafeStart-la project start aagum.</p>
+  <p style="color:var(--muted);margin:20px auto 34px;max-width:460px;line-height:1.75">${name} will review your enquiry and send a quotation. Once you accept, the project starts with SafeStart.</p>
   <button class="publish" onclick="showView('view-messages')">Open Enquiries</button>
  </div>`;
  showView('view-discuss')}
@@ -775,12 +775,12 @@ function setRole(r){siRole=r;document.getElementById('roleCreator').classList.to
 function doSignIn(google){
  const nameEl=document.getElementById('si-name');const name=google?'Prabhu A. Godson':((nameEl&&nameEl.value.trim())||'Prabhu A. Godson');
  const emailEl=document.getElementById('si-email');const email=emailEl?emailEl.value.trim():'';
- if(!google&&email&&!email.includes('@')){alert('Correct email podunga');return}
+ if(!google&&email&&!email.includes('@')){alert('Please enter a valid email');return}
  try{localStorage.setItem('wach_user',JSON.stringify({name,role:siRole}))}catch(e){}
  applyUser();showHome();}
 function publishDone(){
  const link=document.getElementById('pub-link').value.trim();
- document.getElementById('pub-msg').textContent=link?'Work published ✦ Feed-la varum.':'Work link paste pannunga — Drive / YouTube / Vimeo link venum.';
+ document.getElementById('pub-msg').textContent=link?'Work published ✦ It will appear in the feed.':'Please paste your work link — Drive / YouTube / Vimeo.';
 }
 addEventListener('DOMContentLoaded',()=>{document.getElementById('pubcat').innerHTML=cats.slice(1).map(c=>'<option>'+c+'</option>').join('')});
 
@@ -790,7 +790,7 @@ function toggleProfileMenu(){
  let u=null;try{u=JSON.parse(localStorage.getItem('wach_user'))}catch(e){}
  if(!u){showView('view-signin');return}
  document.getElementById('pm-name').textContent=u.name;
- document.getElementById('pm-role').textContent=u.role+' · Profile create aayiduchu ✓';
+ document.getElementById('pm-role').textContent=u.role+' · Profile created ✓';
  m.style.display=m.style.display==='none'?'block':'none';
 }
 function hideProfileMenu(){document.getElementById('profileMenu').style.display='none'}
@@ -807,11 +807,11 @@ function doRegister(){
  const email=document.getElementById('rg-email').value.trim();
  const pass=document.getElementById('rg-pass').value;
  const msg=document.getElementById('rg-msg');
- if(!name){msg.textContent='Name podunga';return}
- if(!email.includes('@')){msg.textContent='Correct email podunga';return}
+ if(!name){msg.textContent='Please enter your name';return}
+ if(!email.includes('@')){msg.textContent='Please enter a valid email';return}
  if(pass.length<8){msg.textContent='Password minimum 8 characters';return}
  try{localStorage.setItem('wach_user',JSON.stringify({name,role:siRole,email}))}catch(e){}
- msg.textContent='Account create aayiduchu ✓ Welcome mail launch-la varum.';
+ msg.textContent='Account created ✓ A welcome email arrives at launch.';
  applyUser();setTimeout(showHome,900);
 }
 
@@ -824,16 +824,24 @@ function googlePicker(){
   <p style="color:var(--muted);margin-bottom:24px">to continue to We Are Creators Hub</p>
   <div class="msg" onclick="doSignIn(true)" style="cursor:pointer;text-align:left"><div class="avatar">P</div><div><b>Prabhu A. Godson</b><p>godsonvisuals@gmail.com</p></div></div>
   <div class="msg" onclick="doSignIn(true)" style="cursor:pointer;text-align:left"><div class="avatar">+</div><div><b>Use another account</b><p>Sign in with a different Google account</p></div></div>
-  <p style="color:var(--muted);font-size:12px;margin-top:18px">Prototype picker. Launch-la real Google sign-in varum.</p>
+  <p style="color:var(--muted);font-size:12px;margin-top:18px">Prototype picker. Real Google sign-in arrives at launch.</p>
  </div>`;
  showView('view-signin');
 }
 
 let fbRole='Creator';
-function sendFeedback(){
- const body='Role: '+fbRole+'%0D%0AUse pannuveengala: '+encodeURIComponent(document.getElementById('fb-use').value)+'%0D%0ARating: '+encodeURIComponent(document.getElementById('fb-rate').value)+'%0D%0APudichudhu: '+encodeURIComponent(document.getElementById('fb-like').value)+'%0D%0AMissing: '+encodeURIComponent(document.getElementById('fb-miss').value)+'%0D%0AContact: '+encodeURIComponent(document.getElementById('fb-contact').value);
- document.getElementById('fb-msg').textContent='Thanks! Unga mail app open aagum — Send press pannunga ✓';
- location.href='mailto:godsonvisuals@gmail.com?subject=We%20Are%20Creators%20Hub%20Feedback&body='+body;
+async function sendFeedback(){
+ const msg=document.getElementById('fb-msg');
+ msg.textContent='Sending...';
+ const data={_subject:'We Are Creators Hub Feedback',Role:fbRole,'Would use':document.getElementById('fb-use').value,Rating:document.getElementById('fb-rate').value,Liked:document.getElementById('fb-like').value,Missing:document.getElementById('fb-miss').value,Contact:document.getElementById('fb-contact').value};
+ try{
+  const r=await fetch('https://formsubmit.co/ajax/godsonvisuals@gmail.com',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(data)});
+  if(!r.ok)throw new Error('send failed');
+  msg.textContent='Thank you! Your feedback has been received ✓';
+ }catch(e){
+  msg.textContent='Could not send directly — opening your mail app...';
+  location.href='mailto:godsonvisuals@gmail.com?subject=We%20Are%20Creators%20Hub%20Feedback&body='+encodeURIComponent(JSON.stringify(data,null,2));
+ }
 }
 function applyUser(){
  try{const u=JSON.parse(localStorage.getItem('wach_user'));if(!u)return;
@@ -858,7 +866,7 @@ applyUser();
   <div class="field"><label>Password</label><input id="si-pass" type="password" placeholder="••••••••"></div>
   <button class="publish" style="width:100%;padding:17px;font-size:16px" onclick="doSignIn()">Sign In ✦</button>
   <button class="talk" style="width:100%;padding:15px;margin-top:12px" onclick="googlePicker()">Continue with Google</button>
-  <p style="color:var(--muted);font-size:12.5px;text-align:center;margin-top:16px">Prototype sign-in. Launch-la real account + secure login varum.</p>
+  <p style="color:var(--muted);font-size:12.5px;text-align:center;margin-top:16px">Prototype sign-in. Real accounts with secure login arrive at launch.</p>
   <p style="text-align:center;margin-top:10px;font-size:14px">New here? <a href="#" onclick="showView('view-register');return false" style="color:#C8F539">Create account</a></p>
  </div>
 </section>
@@ -878,7 +886,7 @@ applyUser();
   <div class="field"><label>Password</label><input id="rg-pass" type="password" placeholder="Minimum 8 characters"></div>
   <p id="rg-msg" style="color:#C8F539;font-weight:700;margin:12px 0"></p>
   <button class="publish" style="width:100%;padding:17px;font-size:16px" onclick="doRegister()">Create Account ✦</button>
-  <p style="color:var(--muted);font-size:12.5px;text-align:center;margin-top:16px">Launch-la email verification + WhatsApp OTP varum. Ippo prototype.</p>
+  <p style="color:var(--muted);font-size:12.5px;text-align:center;margin-top:16px">Email verification and WhatsApp OTP arrive at launch. Prototype for now.</p>
  </div>
 </section>
 
@@ -886,18 +894,18 @@ applyUser();
  <button class="back" onclick="showHome()">← Back to feed</button>
  <div class="tag">YOUR OPINION MATTERS</div><h2>Give <em>feedback.</em></h2>
  <div class="safe-card" style="max-width:620px">
-  <div class="field"><label>Neenga yaaru?</label>
+  <div class="field"><label>Who are you?</label>
    <div style="display:flex;gap:10px">
     <button class="chip on" id="fbCreator" onclick="fbRole='Creator';this.classList.add('on');document.getElementById('fbClient').classList.remove('on')" style="flex:1;padding:13px">✦ Creator</button>
     <button class="chip" id="fbClient" onclick="fbRole='Client';this.classList.add('on');document.getElementById('fbCreator').classList.remove('on')" style="flex:1;padding:13px">◎ Client / Business</button>
    </div></div>
-  <div class="field"><label>Indha platform vandha use pannuveengala?</label>
+  <div class="field"><label>Would you use this platform?</label>
    <select id="fb-use"><option>Yes, definitely</option><option>Maybe</option><option>No</option></select></div>
   <div class="field"><label>Rating (1–5)</label>
    <select id="fb-rate"><option>5 — Super</option><option>4 — Good</option><option>3 — Okay</option><option>2 — Weak</option><option>1 — Bad</option></select></div>
-  <div class="field"><label>Enna pudichudhu?</label><textarea id="fb-like" rows="2" placeholder="Ungaluku pudicha vishayam..."></textarea></div>
-  <div class="field"><label>Enna missing / enna maathanum?</label><textarea id="fb-miss" rows="2" placeholder="Feature, design, edhachum..."></textarea></div>
-  <div class="field"><label>Unga name + WhatsApp / Email (optional)</label><input id="fb-contact" placeholder="Launch aana first unga kitta sollalam"></div>
+  <div class="field"><label>What did you like?</label><textarea id="fb-like" rows="2" placeholder="What you liked..."></textarea></div>
+  <div class="field"><label>What is missing / what should change?</label><textarea id="fb-miss" rows="2" placeholder="Features, design, anything..."></textarea></div>
+  <div class="field"><label>Your name + WhatsApp / Email (optional)</label><input id="fb-contact" placeholder="We will notify you first at launch"></div>
   <p id="fb-msg" style="color:#C8F539;font-weight:700;margin:12px 0"></p>
   <button class="publish" style="width:100%;padding:17px;font-size:16px" onclick="sendFeedback()">Send Feedback ✦</button>
  </div>
@@ -906,9 +914,9 @@ applyUser();
  <button class="back" onclick="showHome()">← Back</button>
  <h2>Project <em>enquiries</em></h2>
  <div style="height:30px"></div>
- <div class="msg"><div class="avatar">R</div><div><b>Restaurant owner · Coimbatore</b><p>"Ungaloda ad film paathen. En shop-ku oru reel venum..."</p></div><span style="margin-left:auto;color:#C8F539;font-weight:800">New</span></div>
- <div class="msg"><div class="avatar">W</div><div><b>Wedding couple · Chennai</b><p>"Highlight video price sollunga please"</p></div></div>
- <div class="msg"><div class="avatar">B</div><div><b>Boutique brand · Bengaluru</b><p>"Product film-ku connect pannalama?"</p></div></div>
+ <div class="msg"><div class="avatar">R</div><div><b>Restaurant owner · Coimbatore</b><p>"I saw your ad film. I need a reel for my shop..."</p></div><span style="margin-left:auto;color:#C8F539;font-weight:800">New</span></div>
+ <div class="msg"><div class="avatar">W</div><div><b>Wedding couple · Chennai</b><p>"Please share your highlight video price"</p></div></div>
+ <div class="msg"><div class="avatar">B</div><div><b>Boutique brand · Bengaluru</b><p>"Can we connect for a product film?"</p></div></div>
 </section>
 <section class="view" id="view-publish">
  <button class="back" onclick="showHome()">← Back</button>
@@ -916,9 +924,9 @@ applyUser();
  <div style="height:30px"></div>
  <div class="field"><label>Title</label><input placeholder="e.g. Luxury Product Film — fantasy grade"></div>
  <div class="field"><label>Category</label><select id="pubcat"></select></div>
- <div class="field"><label>Work link — Google Drive / YouTube / Vimeo / website</label><input id="pub-link" placeholder="Paste your link — inga dhaan play aagum, veliya pogadhu"></div>
+ <div class="field"><label>Work link — Google Drive / YouTube / Vimeo / website</label><input id="pub-link" placeholder="Paste your link — it plays here, no redirecting away"></div>
  <div class="field"><label>My contribution</label><input placeholder="e.g. Direction &amp; Editing"></div>
- <div class="field"><label>Credits — tag hub creators / company</label><input placeholder="@creatorname, @companyname — avanga profile tag aagum"></div>
+ <div class="field"><label>Credits — tag hub creators / company</label><input placeholder="@creatorname, @companyname — their profiles get tagged"></div>
  <div class="field"><label>About this work</label><textarea rows="3" placeholder="Client, tools, result..."></textarea></div>
  <p id="pub-msg" style="color:#C8F539;margin:14px 0;font-weight:700"></p><button class="publish" onclick="publishDone()">Publish Work</button>
 </section>
@@ -930,7 +938,7 @@ applyUser();
   <div><b>0</b><span>Client connects</span></div>
   <div><b>—</b><span>Next payout</span></div>
  </div>
- <p style="color:var(--muted);line-height:1.7;max-width:520px">Publish work. Clients connect. You earn. Payout details add panna Settings-la pogalam.</p>
+ <p style="color:var(--muted);line-height:1.7;max-width:520px">Publish work. Clients connect. You earn. Add payout details in Settings.</p>
 </section>
 
 <section class="view" id="view-settings">
@@ -945,7 +953,7 @@ applyUser();
  <div class="field"><label>Display name</label><input value="Prabhu A. Godson"></div>
  <div class="field"><label>City</label><input value="Coimbatore"></div>
  <div class="field"><label>Languages</label><input value="Tamil, English"></div>
- <button class="publish" onclick="alert('Settings saved — demo')">Save Settings</button>
+ <button class="publish" onclick="alert('Settings saved')">Save Settings</button>
 </section>
 <section class="view" id="view-terms">
  <button class="back" onclick="showHome()">← Back</button>
