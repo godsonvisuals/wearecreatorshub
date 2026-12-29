@@ -778,13 +778,21 @@ function doSignIn(google){
  if(!google&&email&&!email.includes('@')){alert('Please enter a valid email');return}
  try{localStorage.setItem('wach_user',JSON.stringify({name,role:siRole}))}catch(e){}
  applyUser();showHome();}
+
+function thumbFor(link){
+ let m=link.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/)([\w-]+)/);
+ if(m)return 'https://img.youtube.com/vi/'+m[1]+'/hqdefault.jpg';
+ m=link.match(/drive\.google\.com\/file\/d\/([^/]+)/);
+ if(m)return 'https://drive.google.com/thumbnail?id='+m[1]+'&sz=w800';
+ return IMGS[0];
+}
 function publishDone(){
  const link=document.getElementById('pub-link').value.trim();
  const msg=document.getElementById('pub-msg');
  if(!link){msg.textContent='Please paste your work link — Drive / YouTube / Vimeo.';return}
  const title=(document.querySelector('#view-publish input').value.trim()||'My New Work');
  const cat=document.getElementById('pubcat').value;
- works.unshift({id:works.length,t:title,plain:title,cat:cat,tag:cat.toUpperCase(),d:'NEW',g:IMGS[0],c:currentName(),s:cat,a:currentName()[0].toUpperCase(),av:1,cls:'s4',link:link});
+ works.unshift({id:works.length,t:title,plain:title,cat:cat,tag:cat.toUpperCase(),d:'NEW',g:thumbFor(link),c:currentName(),s:cat,a:currentName()[0].toUpperCase(),av:1,cls:'s4',link:link});
  works.forEach((w,i)=>w.id=i);
  msg.textContent='Work published ✦ It is now first in the feed.';
  setTimeout(()=>{activeCat='All Work';renderChips();render();showHome()},900);
