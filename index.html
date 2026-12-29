@@ -822,7 +822,7 @@ function googlePicker(){
   <div style="font-size:34px;font-weight:800"><span style="color:#4285F4">G</span><span style="color:#EA4335">o</span><span style="color:#FBBC05">o</span><span style="color:#4285F4">g</span><span style="color:#34A853">l</span><span style="color:#EA4335">e</span></div>
   <h2 style="font-size:24px;margin:14px 0 6px">Choose an account</h2>
   <p style="color:var(--muted);margin-bottom:24px">to continue to We Are Creators Hub</p>
-  <div class="msg" onclick="doSignIn(true)" style="cursor:pointer;text-align:left"><div class="avatar">P</div><div><b>Prabhu A. Godson</b><p>godsonvisuals@gmail.com</p></div></div>
+  <div class="msg" onclick="doSignIn(true)" style="cursor:pointer;text-align:left"><div class="avatar">P</div><div><b>Prabhu A. Godson</b><p>godsonjireh@gmail.com</p></div></div>
   <div class="msg" onclick="doSignIn(true)" style="cursor:pointer;text-align:left"><div class="avatar">+</div><div><b>Use another account</b><p>Sign in with a different Google account</p></div></div>
   <p style="color:var(--muted);font-size:12px;margin-top:18px">Prototype picker. Real Google sign-in arrives at launch.</p>
  </div>`;
@@ -835,12 +835,12 @@ async function sendFeedback(){
  msg.textContent='Sending...';
  const data={_subject:'We Are Creators Hub Feedback',Role:fbRole,'Would use':document.getElementById('fb-use').value,Rating:document.getElementById('fb-rate').value,Liked:document.getElementById('fb-like').value,Missing:document.getElementById('fb-miss').value,Contact:document.getElementById('fb-contact').value};
  try{
-  const r=await fetch('https://formsubmit.co/ajax/godsonvisuals@gmail.com',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(data)});
+  const r=await fetch('https://formsubmit.co/ajax/godsonjireh@gmail.com',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(data)});
   if(!r.ok)throw new Error('send failed');
   msg.textContent='Thank you! Your feedback has been received ✓';
  }catch(e){
   msg.textContent='Could not send directly — opening your mail app...';
-  location.href='mailto:godsonvisuals@gmail.com?subject=We%20Are%20Creators%20Hub%20Feedback&body='+encodeURIComponent(JSON.stringify(data,null,2));
+  location.href='mailto:godsonjireh@gmail.com?subject=We%20Are%20Creators%20Hub%20Feedback&body='+encodeURIComponent(JSON.stringify(data,null,2));
  }
 }
 function applyUser(){
