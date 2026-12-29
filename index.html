@@ -515,7 +515,7 @@ h1{font-weight:800}
   <div class="side-item" onclick="showView('view-earnings')"><span class="ic">₹</span>Earnings</div>
   <div class="side-item" onclick="showView('view-settings')"><span class="ic">⚙</span>Settings</div>
   <div class="side-label">PLATFORM</div>
-  <div class="side-item" onclick="showView('view-about')"><span class="ic">✦</span>About</div>
+  <div class="side-item" onclick="showView('view-feedback')" style="color:#C8F539"><span class="ic">✎</span>Give Feedback</div><div class="side-item" onclick="showView('view-about')"><span class="ic">✦</span>About</div>
   <div class="side-item" onclick="showView('view-terms')"><span class="ic">§</span>Terms &amp; Conditions</div>
   <div class="side-item" onclick="showView('view-privacy')"><span class="ic">◈</span>Privacy Policy</div>
 </aside>
@@ -828,6 +828,13 @@ function googlePicker(){
  </div>`;
  showView('view-signin');
 }
+
+let fbRole='Creator';
+function sendFeedback(){
+ const body='Role: '+fbRole+'%0D%0AUse pannuveengala: '+encodeURIComponent(document.getElementById('fb-use').value)+'%0D%0ARating: '+encodeURIComponent(document.getElementById('fb-rate').value)+'%0D%0APudichudhu: '+encodeURIComponent(document.getElementById('fb-like').value)+'%0D%0AMissing: '+encodeURIComponent(document.getElementById('fb-miss').value)+'%0D%0AContact: '+encodeURIComponent(document.getElementById('fb-contact').value);
+ document.getElementById('fb-msg').textContent='Thanks! Unga mail app open aagum — Send press pannunga ✓';
+ location.href='mailto:godsonvisuals@gmail.com?subject=We%20Are%20Creators%20Hub%20Feedback&body='+body;
+}
 function applyUser(){
  try{const u=JSON.parse(localStorage.getItem('wach_user'));if(!u)return;
  document.getElementById('signinBtn').textContent=u.name.split(' ')[0]+' · '+u.role;
@@ -872,6 +879,27 @@ applyUser();
   <p id="rg-msg" style="color:#C8F539;font-weight:700;margin:12px 0"></p>
   <button class="publish" style="width:100%;padding:17px;font-size:16px" onclick="doRegister()">Create Account ✦</button>
   <p style="color:var(--muted);font-size:12.5px;text-align:center;margin-top:16px">Launch-la email verification + WhatsApp OTP varum. Ippo prototype.</p>
+ </div>
+</section>
+
+<section class="view" id="view-feedback">
+ <button class="back" onclick="showHome()">← Back to feed</button>
+ <div class="tag">YOUR OPINION MATTERS</div><h2>Give <em>feedback.</em></h2>
+ <div class="safe-card" style="max-width:620px">
+  <div class="field"><label>Neenga yaaru?</label>
+   <div style="display:flex;gap:10px">
+    <button class="chip on" id="fbCreator" onclick="fbRole='Creator';this.classList.add('on');document.getElementById('fbClient').classList.remove('on')" style="flex:1;padding:13px">✦ Creator</button>
+    <button class="chip" id="fbClient" onclick="fbRole='Client';this.classList.add('on');document.getElementById('fbCreator').classList.remove('on')" style="flex:1;padding:13px">◎ Client / Business</button>
+   </div></div>
+  <div class="field"><label>Indha platform vandha use pannuveengala?</label>
+   <select id="fb-use"><option>Yes, definitely</option><option>Maybe</option><option>No</option></select></div>
+  <div class="field"><label>Rating (1–5)</label>
+   <select id="fb-rate"><option>5 — Super</option><option>4 — Good</option><option>3 — Okay</option><option>2 — Weak</option><option>1 — Bad</option></select></div>
+  <div class="field"><label>Enna pudichudhu?</label><textarea id="fb-like" rows="2" placeholder="Ungaluku pudicha vishayam..."></textarea></div>
+  <div class="field"><label>Enna missing / enna maathanum?</label><textarea id="fb-miss" rows="2" placeholder="Feature, design, edhachum..."></textarea></div>
+  <div class="field"><label>Unga name + WhatsApp / Email (optional)</label><input id="fb-contact" placeholder="Launch aana first unga kitta sollalam"></div>
+  <p id="fb-msg" style="color:#C8F539;font-weight:700;margin:12px 0"></p>
+  <button class="publish" style="width:100%;padding:17px;font-size:16px" onclick="sendFeedback()">Send Feedback ✦</button>
  </div>
 </section>
 <section class="view" id="view-messages">
