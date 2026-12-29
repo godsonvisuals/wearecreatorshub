@@ -504,7 +504,7 @@ h1{font-weight:800}
 
 <aside class="sidebar">
   <div class="side-item on" onclick="showHome();setCat('All Work')"><span class="ic">⌂</span>Home</div>
-  <div class="side-item" onclick="openSafe('Prabhu A. Godson')" style="border:1px solid #C8F539;color:#C8F539"><span class="ic">✦</span>SafeStart</div>
+  <div class="side-item" onclick="openSafe()" style="border:1px solid #C8F539;color:#C8F539"><span class="ic">✦</span>SafeStart</div>
   <div class="side-label">CATEGORIES</div>
   <div id="sidecats"></div>
   <div class="side-label">CREATORS</div>
@@ -679,7 +679,7 @@ document.querySelectorAll('.publish').forEach(b=>{if(b.textContent.includes('Pub
 
 
 
-function openSafe(name){
+function openSafe(name){name=name||currentName();if(!localStorage.getItem('wach_user')){showView('view-signin');return}
  document.getElementById('view-safe').innerHTML=`<button class="back" onclick="showHome()">← Back</button>
  <div class="tag">SAFESTART ✦</div>
  <h2>Start safe with <em>${name}</em></h2>
@@ -1010,7 +1010,7 @@ applyUser();
  <button onclick="showCreators()"><b>◉</b>Creators</button>
  <button onclick="showView('view-publish')"><b>＋</b>Publish</button>
  <button onclick="showView('view-messages')"><b>✉</b>Enquiries</button>
- <button class="bn-safe" onclick="openSafe('Prabhu A. Godson')"><b>✦</b>SafeStart</button>
+ <button class="bn-safe" onclick="openSafe()"><b>✦</b>SafeStart</button>
 </nav>
 <section class="view" id="view-discuss"></section>
 </body></html>
