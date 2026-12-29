@@ -773,8 +773,8 @@ document.addEventListener('mousemove',e=>{const card=e.target.closest('.card');d
 let siRole='Creator';
 function setRole(r){siRole=r;document.getElementById('roleCreator').classList.toggle('on',r==='Creator');document.getElementById('roleClient').classList.toggle('on',r==='Client')}
 function doSignIn(google){
- const name=google?'Prabhu A. Godson':(document.getElementById('si-name').value.trim()||'Prabhu A. Godson');
- const email=document.getElementById('si-email').value.trim();
+ const nameEl=document.getElementById('si-name');const name=google?'Prabhu A. Godson':((nameEl&&nameEl.value.trim())||'Prabhu A. Godson');
+ const emailEl=document.getElementById('si-email');const email=emailEl?emailEl.value.trim():'';
  if(!google&&email&&!email.includes('@')){alert('Correct email podunga');return}
  try{localStorage.setItem('wach_user',JSON.stringify({name,role:siRole}))}catch(e){}
  applyUser();showHome();}
