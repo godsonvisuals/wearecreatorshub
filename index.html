@@ -648,7 +648,7 @@ function embedUrl(url){
 function openWork(i){const w=works[i];
  document.getElementById('view-work').innerHTML=`<button class="back" onclick="showHome()">← Back to feed</button>
  <div class="tag">${w.tag}</div><h2>${w.t}</h2>
- <div class="bigthumb" style="background-image:url(${w.g})"><div class="play" style="opacity:1;transform:translate(-50%,-50%)">▶</div></div>
+ ${w.link?`<div style="aspect-ratio:16/9;border-radius:16px;overflow:hidden;background:#000"><iframe src="${embedUrl(w.link)}" style="width:100%;height:100%;border:0" allowfullscreen></iframe></div>`:`<div class="bigthumb" style="background-image:url(${w.g})"><div class="play" style="opacity:1;transform:translate(-50%,-50%)">▶</div></div>`}
  <div class="who" style="max-width:720px"><div class="avatar">${w.a}</div><div><b>${w.c}</b><span>${w.s}</span></div>
  ${w.av?'<div class="avail"></div>':''}
  <button class="talk" onclick="openProfile('${w.c}')">View Profile</button>
@@ -780,7 +780,14 @@ function doSignIn(google){
  applyUser();showHome();}
 function publishDone(){
  const link=document.getElementById('pub-link').value.trim();
- document.getElementById('pub-msg').textContent=link?'Work published ✦ It will appear in the feed.':'Please paste your work link — Drive / YouTube / Vimeo.';
+ const msg=document.getElementById('pub-msg');
+ if(!link){msg.textContent='Please paste your work link — Drive / YouTube / Vimeo.';return}
+ const title=(document.querySelector('#view-publish input').value.trim()||'My New Work');
+ const cat=document.getElementById('pubcat').value;
+ works.unshift({id:works.length,t:title,plain:title,cat:cat,tag:cat.toUpperCase(),d:'NEW',g:IMGS[0],c:currentName(),s:cat,a:currentName()[0].toUpperCase(),av:1,cls:'s4',link:link});
+ works.forEach((w,i)=>w.id=i);
+ msg.textContent='Work published ✦ It is now first in the feed.';
+ setTimeout(()=>{activeCat='All Work';renderChips();render();showHome()},900);
 }
 addEventListener('DOMContentLoaded',()=>{document.getElementById('pubcat').innerHTML=cats.slice(1).map(c=>'<option>'+c+'</option>').join('')});
 
