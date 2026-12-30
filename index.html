@@ -904,7 +904,7 @@ function openDiscuss(name){
  showView('view-discuss')}
 async function discussDone(name){
  if(!document.getElementById('dq-need').value.trim()){alert('Please tell us what you need');return}
- if(sb){const {error}=await sb.from('enquiries').insert({client_name:currentName(),creator_name:name,need:document.getElementById('dq-need').value,budget:(document.getElementById('dq-budget')||{}).value||'',timeline:(document.getElementById('dq-time')||{}).value||'',message:(document.getElementById('dq-msg')||{}).value||''});
+ if(sb){const {error}=await sb.from('enquiries').insert({client_id:(await sb.auth.getUser()).data.user?.id,client_name:currentName(),creator_name:name,need:document.getElementById('dq-need').value,budget:(document.getElementById('dq-budget')||{}).value||'',timeline:(document.getElementById('dq-time')||{}).value||'',message:(document.getElementById('dq-msg')||{}).value||''});
  if(error){alert('Enquiry failed: '+error.message);return}}
  document.getElementById('view-discuss').innerHTML=`<button class="back" onclick="showHome()">← Back to feed</button>
  <div style="text-align:center;padding:70px 0">
