@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>We Are Creators Hub</title><link rel="icon" href="logo.png">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital@1&family=Manrope:wght@400;600;700;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script></head>
+<body>
+<header class="topbar">
+ <a class="logo" href="#" data-nav="home"><img src="logo.png" alt=""><span>WeAre<em>Creators.</em><small>HUB</small></span></a>
+ <input id="search" type="search" placeholder="Search work or creators" aria-label="Search">
+ <div class="top-actions"><span id="userChip"></span>
+ <button class="btn ghost" id="signinBtn" data-nav="signin">Sign In</button>
+ <button class="btn primary" data-nav="publish">Publish Work</button></div>
+</header>
+<div class="layout">
+<aside class="sidebar">
+ <button data-nav="home">Home</button>
+ <button data-nav="creators">Creators</button>
+ <button data-nav="enquiries">Project Enquiries</button>
+ <button data-nav="safestart" class="lime-outline">✦ SafeStart <small>Demo</small></button>
+ <h4>Categories</h4><div id="sideCats"></div>
+ <h4>You</h4>
+ <button id="myProfileBtn">My Portfolio</button>
+ <button data-nav="settings">Settings</button>
+ <button id="logoutBtn" hidden>Logout</button>
+ <h4>Platform</h4>
+ <button data-nav="about">About</button>
+</aside>
+<main>
+ <section id="view-home" class="view">
+  <div class="hero"><h1>Discover <em>Creative Work</em></h1><p>By style, skill &amp; purpose — no popularity rankings. Creators are the Kings. All creator features are free.</p></div>
+  <div class="chips" id="catChips"></div>
+  <p id="feedMsg" class="muted" role="status"></p>
+  <div id="grid" class="grid"></div>
+ </section>
+ <section id="view-work" class="view" hidden></section>
+ <section id="view-profile" class="view" hidden></section>
+ <section id="view-creators" class="view" hidden><h2>Creators</h2><div id="creatorList" class="grid"></div></section>
+ <section id="view-discuss" class="view" hidden></section>
+ <section id="view-enquiries" class="view" hidden><h2>Project Enquiries</h2><div id="enquiryList"></div></section>
+ <section id="view-safestart" class="view" hidden>
+  <h2>SafeStart <span class="badge">Demonstration</span></h2>
+  <p class="muted">SafeStart is a demonstration until genuine payment processing is implemented. No real payment is taken and no advance is locked.</p>
+  <ol><li>Discuss Project</li><li>Creator sends quotation</li><li>Client approves</li><li>Payment through authorized provider (coming)</li><li>Delivery &amp; approval</li><li>Creator payout — full agreed amount; 5% client-side platform fee</li></ol>
+ </section>
+ <section id="view-publish" class="view" hidden>
+  <h2>Publish Work</h2><p class="muted">Link only — your work plays inside the Hub. Free for creators.</p>
+  <label>Work link *<input id="pub-link" placeholder="YouTube, Vimeo or Google Drive link"></label>
+  <label>Title *<input id="pub-title"></label>
+  <label>Category *<select id="pub-cat"></select></label>
+  <label>My Contribution<input id="pub-contrib"></label>
+  <label>Credits (@username)<input id="pub-credits"></label>
+  <label>About this work<textarea id="pub-about"></textarea></label>
+  <button class="btn primary" id="pubBtn">Publish</button><p id="pub-msg" role="status"></p>
+ </section>
+ <section id="view-signin" class="view" hidden>
+  <h2>Sign In</h2>
+  <div class="roleRow"><button class="chip role active" data-role="Creator">I am a Creator</button><button class="chip role" data-role="Client">I am a Client</button></div>
+  <label>Email<input id="si-email" type="email" autocomplete="email"></label>
+  <label>Password<input id="si-pass" type="password" autocomplete="current-password"></label>
+  <button class="btn primary" id="siBtn">Sign In ✦</button>
+  <button class="btn ghost" id="googleBtn">Continue with Google</button>
+  <button class="link" id="forgotBtn">Forgot password?</button>
+  <p>New here? <button class="link" data-nav="register">Create account</button></p><p id="si-msg" role="status"></p>
+ </section>
+ <section id="view-register" class="view" hidden>
+  <h2>Create Account</h2>
+  <div class="roleRow"><button class="chip role active" data-role="Creator">I am a Creator</button><button class="chip role" data-role="Client">I am a Client</button></div>
+  <label>Full name *<input id="rg-name"></label>
+  <label>Email *<input id="rg-email" type="email"></label>
+  <label>City<input id="rg-city"></label>
+  <label>Password (min 8) *<input id="rg-pass" type="password"></label>
+  <button class="btn primary" id="rgBtn">Create Account</button><p id="rg-msg" role="status"></p>
+ </section>
+ <section id="view-settings" class="view" hidden>
+  <h2>Settings</h2>
+  <label>Display name<input id="st-name"></label>
+  <label>City<input id="st-city"></label>
+  <label>Languages<input id="st-lang"></label>
+  <label>Rate<input id="st-rate" placeholder="₹4,999+"></label>
+  <label class="check"><input type="checkbox" id="st-available"> Available for work</label>
+  <label class="check"><input type="checkbox" id="st-showcity"> Show my city</label>
+  <label class="check"><input type="checkbox" id="st-showrates"> Show my rates</label>
+  <button class="btn primary" id="stBtn">Save Settings</button><p id="st-msg" role="status"></p>
+ </section>
+ <section id="view-about" class="view" hidden><h2>About</h2><p>No entertainment. Only work. Show your work. Clients come to you.</p><p class="muted">Creators are the Kings. Discuss Project — never Hire Me. No follower counts, no rankings, no bidding. All creator features free.</p></section>
+</main></div>
+<nav class="bottomnav">
+ <button data-nav="home">Home</button><button data-nav="creators">Creators</button>
+ <button data-nav="publish">Publish</button><button data-nav="enquiries">Enquiries</button>
+ <button id="mobileProfileBtn">Profile</button>
+</nav>
+<script src="app.js"></script>
+</body></html>
