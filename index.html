@@ -457,7 +457,7 @@ h1 .script{font-family:'Fraunces',serif;font-style:italic;font-weight:600}
  .bottomnav button b{display:block;font-size:19px;margin-bottom:3px}
  .bottomnav .bn-safe{color:#C8F539}
 }
-body.viewing .hero,body.viewing .cattiles,body.viewing .feedlabel,body.viewing .grid,body.viewing .filters,body.viewing .count{display:none!important}
+body.viewing .hero,body.viewing .cattiles,body.viewing .feedlabel,body.viewing #grid,body.viewing .filters,body.viewing .count{display:none!important}
 
 .logo{display:flex;align-items:center}
 @media(max-width:1100px){.logo img{width:38px!important;height:38px!important}}
@@ -785,10 +785,10 @@ renderTiles();renderChips();render();
 
 
 function showView(id){hideProfileMenu();document.body.classList.add('viewing');document.querySelectorAll('.view').forEach(v=>v.classList.remove('on'));
- document.querySelectorAll('.hero,.cattiles,.feedlabel,.grid,.filters,.count').forEach(e=>e.style.display='none');
+ document.querySelectorAll('.hero,.cattiles,.feedlabel,#grid,.filters,.count').forEach(e=>e.style.display='none');
  document.getElementById(id).classList.add('on');scrollTo({top:0})}
 function showHome(){hideProfileMenu();document.body.classList.remove('viewing');document.querySelectorAll('.view').forEach(v=>v.classList.remove('on'));
- document.querySelectorAll('.hero,.cattiles,.feedlabel,.grid,.filters,.count').forEach(e=>e.style.display='');scrollTo({top:0})}
+ document.querySelectorAll('.hero,.cattiles,.feedlabel,#grid,.filters,.count').forEach(e=>e.style.display='');scrollTo({top:0})}
 
 function embedUrl(url){
  if(!url)return '';
@@ -916,7 +916,7 @@ async function discussDone(name){
  showView('view-discuss')}
 
 document.getElementById('q').addEventListener('input',render);
-renderChips();render();addEventListener('DOMContentLoaded',()=>{renderChips();render()});setTimeout(render,300);
+renderChips();render();addEventListener('DOMContentLoaded',async()=>{renderChips();render();if(sb){const {data}=await sb.auth.getUser();if(!data.user){try{localStorage.removeItem('wach_user')}catch(e){}applyUser()}else syncProfile()}});setTimeout(render,300);
 
 
 addEventListener('mousemove',e=>{const x=(e.clientX/innerWidth-.5),y=(e.clientY/innerHeight-.5);
@@ -959,7 +959,7 @@ async function loadCreators(){if(!sb)return;const {data}=await sb.from('profiles
 addEventListener('DOMContentLoaded',()=>setTimeout(loadCreators,700));
 function esc(x){return String(x||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 
-async function loadEnquiries(){if(!sb)return;const {data}=await sb.from('enquiries').select('*').order('created_at',{ascending:false});
+async function loadEnquiries(){if(!sb)return;const {data}=await sb.from('enquiries').select('*').or('creator_name.eq.'+currentName()+',client_name.eq.'+currentName()).order('created_at',{ascending:false});
  const el=document.getElementById('view-messages');if(!el||!data)return;
  el.innerHTML='<button class="back" onclick="showHome()">← Back</button><h2>Project <em>enquiries</em></h2>'+(data.length?data.map(e=>`<div class="msg"><div class="avatar">${esc((e.client_name||'C')[0])}</div><div><b>${esc(e.client_name)}</b><p>${esc(e.need)} · ${esc(e.budget)} · to ${esc(e.creator_name)}</p></div></div>`).join(''):'<p style="color:var(--muted)">No enquiries yet.</p>')}
 async function deleteWork(id){if(!sb||!confirm('Delete this work?'))return;const {error}=await sb.from('works').delete().eq('id',id);if(error)alert(error.message);else{await loadWorks();showHome()}}
