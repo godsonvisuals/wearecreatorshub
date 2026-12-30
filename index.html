@@ -816,7 +816,7 @@ function openWork(i){const w=works[i];
  </div>`;
  showView('view-work')}
 function openProfile(name){let u=null;try{u=JSON.parse(localStorage.getItem('wach_user'))}catch(e){} const c=CREATORS.find(x=>x[0]===name)||[name||(u?u.name:'Creator'),(u?u.role:'Creator'),(name||'C')[0].toUpperCase(),1];
- const mine=works.map((w,i)=>[w,i]).filter(([w])=>w.c===esc(name)); const isClient=c[1]&&c[1].includes('Client');
+ const mine=works.map((w,i)=>[w,i]).filter(([w])=>c[4]?w.creator_id===c[4]:w.c===esc(name)); const isClient=c[1]&&c[1].includes('Client');
  document.getElementById('view-profile').innerHTML=`<button class="back" onclick="showHome()">← Back</button>
  <div class="profile-head"><div class="avatar">${c[2]}</div><div><h2>${c[0]}</h2><p style="color:var(--muted);margin-top:8px">${c[1]} ${c[3]?'· <span style="color:#C8F539">● Available now</span>':''}</p></div>
  ${isClient?'':'<button class="publish" style="margin-left:auto" onclick="openDiscuss(\''+c[0]+'\')">Discuss a Project</button>'}</div>
@@ -928,6 +928,7 @@ document.addEventListener('mousemove',e=>{const card=e.target.closest('.card');d
 
 let siRole='Creator';
 function setRole(r){siRole=r;document.getElementById('roleCreator').classList.toggle('on',r==='Creator');document.getElementById('roleClient').classList.toggle('on',r==='Client')}
+async function forgotPass(){const e=document.getElementById('si-email').value.trim();if(!e){alert('Enter your email first');return}const {error}=await sb.auth.resetPasswordForEmail(e);alert(error?error.message:'Password reset email sent')}
 async function doSignIn(google){
  const nameEl=document.getElementById('si-name');const name=google?'Prabhu A. Godson':((nameEl&&nameEl.value.trim())||'Prabhu A. Godson');
  const emailEl=document.getElementById('si-email');const email=emailEl?emailEl.value.trim():'';
@@ -955,7 +956,7 @@ async function syncProfile(){if(!sb)return;const {data:u}=await sb.auth.getUser(
  if(data){try{localStorage.setItem('wach_user',JSON.stringify({name:data.name,role:data.role,city:data.city}))}catch(e){} applyUser()}}
 addEventListener('DOMContentLoaded',()=>setTimeout(syncProfile,600));
 async function loadCreators(){if(!sb)return;const {data}=await sb.from('profiles').select('*').eq('role','Creator');
- if(data&&data.length){CREATORS.length=0;data.forEach(r=>CREATORS.push([r.name,(r.category||'Creator')+' · '+(r.city||''),(r.name||'C')[0].toUpperCase(),r.available?1:0]));if(window.renderSidebarCreators)renderSidebarCreators()}}
+ if(data&&data.length){CREATORS.length=0;data.forEach(r=>CREATORS.push([r.name,(r.category||'Creator')+' · '+(r.city||''),(r.name||'C')[0].toUpperCase(),r.available?1:0,r.id]));if(window.renderSidebarCreators)renderSidebarCreators()}}
 addEventListener('DOMContentLoaded',()=>setTimeout(loadCreators,700));
 function esc(x){return String(x||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 
