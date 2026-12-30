@@ -816,7 +816,7 @@ function openWork(i){const w=works[i];
  </div>`;
  showView('view-work')}
 function openProfile(name){let u=null;try{u=JSON.parse(localStorage.getItem('wach_user'))}catch(e){} const c=CREATORS.find(x=>x[0]===name)||[name||(u?u.name:'Creator'),(u?u.role:'Creator'),(name||'C')[0].toUpperCase(),1];
- const mine=works.map((w,i)=>[w,i]).filter(([w])=>w.c===name||(u&&w.c===u.name)||w.c.toLowerCase().includes((name||'').split(' ')[0].toLowerCase())); const isClient=c[1]&&c[1].includes('Client');
+ const mine=works.map((w,i)=>[w,i]).filter(([w])=>w.c===esc(name)); const isClient=c[1]&&c[1].includes('Client');
  document.getElementById('view-profile').innerHTML=`<button class="back" onclick="showHome()">← Back</button>
  <div class="profile-head"><div class="avatar">${c[2]}</div><div><h2>${c[0]}</h2><p style="color:var(--muted);margin-top:8px">${c[1]} ${c[3]?'· <span style="color:#C8F539">● Available now</span>':''}</p></div>
  ${isClient?'':'<button class="publish" style="margin-left:auto" onclick="openDiscuss(\''+c[0]+'\')">Discuss a Project</button>'}</div>
