@@ -933,10 +933,12 @@ async function doSignIn(google){
  const emailEl=document.getElementById('si-email');const email=emailEl?emailEl.value.trim():'';
  if(!google&&(!email||!email.includes('@'))){alert('Please enter your email and password');return}
  const passEl=document.getElementById('si-pass');
- if(!google&&sb&&email&&passEl&&passEl.value){const {data,error}=await sb.auth.signInWithPassword({email,password:passEl.value});
-  if(error){alert(error.message);return}}
- try{localStorage.setItem('wach_user',JSON.stringify({name,role:siRole}))}catch(e){}
- applyUser();showHome();}
+ if(google){googlePicker();return}
+ if(!passEl||!passEl.value){alert('Please enter your password');return}
+ if(!sb){alert('Sign in unavailable. Try again.');return}
+ const {data,error}=await sb.auth.signInWithPassword({email,password:passEl.value});
+ if(error){alert(error.message);return}
+ await syncProfile();showHome();}
 
 function thumbFor(link){
  let m=link.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/)([\w-]+)/);
@@ -962,7 +964,7 @@ async function loadEnquiries(){if(!sb)return;const {data}=await sb.from('enquiri
  el.innerHTML='<button class="back" onclick="showHome()">← Back</button><h2>Project <em>enquiries</em></h2>'+(data.length?data.map(e=>`<div class="msg"><div class="avatar">${esc((e.client_name||'C')[0])}</div><div><b>${esc(e.client_name)}</b><p>${esc(e.need)} · ${esc(e.budget)} · to ${esc(e.creator_name)}</p></div></div>`).join(''):'<p style="color:var(--muted)">No enquiries yet.</p>')}
 async function deleteWork(id){if(!sb||!confirm('Delete this work?'))return;const {error}=await sb.from('works').delete().eq('id',id);if(error)alert(error.message);else{await loadWorks();showHome()}}
 async function loadWorks(){if(!sb)return;const {data}=await sb.from('works').select('*').order('created_at',{ascending:false});
- if(data){works.length=0;data.forEach((r,i)=>works.push({id:i,dbid:r.id,t:esc(r.title),plain:r.title,cat:r.category,tag:(r.category||'').toUpperCase(),d:'NEW',g:r.thumb||thumbFor(r.link||''),c:esc(r.creator_name),s:r.city||r.category,a:(r.creator_name||'C')[0].toUpperCase(),av:1,cls:'s4',link:r.link}));render()}}
+ if(data){works.length=0;data.forEach((r,i)=>works.push({id:i,dbid:r.id,creator_id:r.creator_id,t:esc(r.title),plain:r.title,cat:r.category,tag:(r.category||'').toUpperCase(),d:'NEW',g:r.thumb||thumbFor(r.link||''),c:esc(r.creator_name),s:r.city||r.category,a:(r.creator_name||'C')[0].toUpperCase(),av:1,cls:'s4',link:r.link}));render()}}
 addEventListener('DOMContentLoaded',()=>setTimeout(loadWorks,300));
 async function publishDone(){
  const link=document.getElementById('pub-link').value.trim();
