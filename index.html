@@ -666,7 +666,7 @@ h1{font-weight:800}
   <div id="sidecreators"></div>
   <div class="side-label">YOU</div>
   <div class="side-item" onclick="openProfile(currentName())"><span class="ic">◉</span>My Portfolio</div>
-  <div class="side-item" onclick="showView('view-messages')"><span class="ic">✉</span>Project Enquiries</div>
+  <div class="side-item" onclick="loadEnquiries();showView('view-messages')"><span class="ic">✉</span>Project Enquiries</div>
   <div class="side-item" onclick="showView('view-earnings')"><span class="ic">₹</span>Earnings</div>
   <div class="side-item" onclick="showView('view-settings')"><span class="ic">⚙</span>Settings</div>
   <div class="side-label">PLATFORM</div>
@@ -686,7 +686,7 @@ h1{font-weight:800}
  <div id="pm-role" style="color:#9a958a;font-size:13px;padding:0 12px 12px"></div>
  <div class="side-item" onclick="hideProfileMenu();openProfile(currentName())">◉ My Profile</div>
  <div class="side-item" onclick="hideProfileMenu();showView('view-settings')">⚙ Settings</div>
- <div class="side-item" onclick="hideProfileMenu();showView('view-messages')">✉ Project Enquiries</div>
+ <div class="side-item" onclick="hideProfileMenu();loadEnquiries();showView('view-messages')">✉ Project Enquiries</div>
  <div class="side-item" onclick="doLogout()" style="color:#FF6433">⏻ Logout</div>
 </div>
 
@@ -869,7 +869,7 @@ function safeDone(name){
   <div style="font-size:64px;color:#C8F539">✦</div>
   <h2>SafeStart <em>locked.</em></h2>
   <p style="color:var(--muted);margin:20px auto 34px;max-width:460px;line-height:1.75">Your advance is safely locked. ${name} will start the work. Payment releases after you approve the delivery.</p>
-  <button class="publish" onclick="showView('view-messages')">Open Messages</button>
+  <button class="publish" onclick="loadEnquiries();showView('view-messages')">Open Messages</button>
  </div>`;
  showView('view-safe')}
 
@@ -911,7 +911,7 @@ async function discussDone(name){
   <div style="font-size:56px;color:#C8F539">*</div>
   <h2>Enquiry <em>sent.</em></h2>
   <p style="color:var(--muted);margin:20px auto 34px;max-width:460px;line-height:1.75">${name} will review your enquiry and send a quotation. Once you accept, the project starts with SafeStart.</p>
-  <button class="publish" onclick="showView('view-messages')">Open Enquiries</button>
+  <button class="publish" onclick="loadEnquiries();showView('view-messages')">Open Enquiries</button>
  </div>`;
  showView('view-discuss')}
 
@@ -956,8 +956,13 @@ async function loadCreators(){if(!sb)return;const {data}=await sb.from('profiles
  if(data&&data.length){CREATORS.length=0;data.forEach(r=>CREATORS.push([r.name,(r.category||'Creator')+' · '+(r.city||''),(r.name||'C')[0].toUpperCase(),r.available?1:0]));if(window.renderSidebarCreators)renderSidebarCreators()}}
 addEventListener('DOMContentLoaded',()=>setTimeout(loadCreators,700));
 function esc(x){return String(x||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+
+async function loadEnquiries(){if(!sb)return;const {data}=await sb.from('enquiries').select('*').order('created_at',{ascending:false});
+ const el=document.getElementById('view-messages');if(!el||!data)return;
+ el.innerHTML='<button class="back" onclick="showHome()">← Back</button><h2>Project <em>enquiries</em></h2>'+(data.length?data.map(e=>`<div class="msg"><div class="avatar">${esc((e.client_name||'C')[0])}</div><div><b>${esc(e.client_name)}</b><p>${esc(e.need)} · ${esc(e.budget)} · to ${esc(e.creator_name)}</p></div></div>`).join(''):'<p style="color:var(--muted)">No enquiries yet.</p>')}
+async function deleteWork(id){if(!sb||!confirm('Delete this work?'))return;const {error}=await sb.from('works').delete().eq('id',id);if(error)alert(error.message);else{await loadWorks();showHome()}}
 async function loadWorks(){if(!sb)return;const {data}=await sb.from('works').select('*').order('created_at',{ascending:false});
- if(data){works.length=0;data.forEach((r,i)=>works.push({id:i,t:esc(r.title),plain:r.title,cat:r.category,tag:(r.category||'').toUpperCase(),d:'NEW',g:r.thumb||thumbFor(r.link||''),c:esc(r.creator_name),s:r.city||r.category,a:(r.creator_name||'C')[0].toUpperCase(),av:1,cls:'s4',link:r.link}));render()}}
+ if(data){works.length=0;data.forEach((r,i)=>works.push({id:i,dbid:r.id,t:esc(r.title),plain:r.title,cat:r.category,tag:(r.category||'').toUpperCase(),d:'NEW',g:r.thumb||thumbFor(r.link||''),c:esc(r.creator_name),s:r.city||r.category,a:(r.creator_name||'C')[0].toUpperCase(),av:1,cls:'s4',link:r.link}));render()}}
 addEventListener('DOMContentLoaded',()=>setTimeout(loadWorks,300));
 async function publishDone(){
  const link=document.getElementById('pub-link').value.trim();
@@ -1012,7 +1017,7 @@ async function doRegister(){
  applyUser();setTimeout(showHome,900);
 }
 
-function googlePicker(){
+async function googlePicker(){if(sb){await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.href}});return}
  document.getElementById('view-signin').innerHTML=`
  <button class="back" onclick="location.reload()">← Back</button>
  <div class="safe-card" style="max-width:460px;margin:40px auto;text-align:center">
@@ -1206,7 +1211,7 @@ applyUser();
  <button onclick="showHome()"><b>⌂</b>Home</button>
  <button onclick="showCreators()"><b>◉</b>Creators</button>
  <button onclick="showView('view-publish')"><b>＋</b>Publish</button>
- <button onclick="showView('view-messages')"><b>✉</b>Enquiries</button>
+ <button onclick="loadEnquiries();showView('view-messages')"><b>✉</b>Enquiries</button>
  <button class="bn-profile" aria-label="Profile" onclick="openProfile(currentName())"><b id="bnAvatar">P</b></button>
 </nav>
 <section class="view" id="view-discuss"></section>
