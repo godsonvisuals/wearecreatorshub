@@ -902,8 +902,10 @@ function openDiscuss(name){
   <p style="color:var(--muted);font-size:12.5px;text-align:center;margin-top:14px">No payment now. Discuss first, then start with SafeStart.</p>
  </div>`;
  showView('view-discuss')}
-function discussDone(name){
+async function discussDone(name){
  if(!document.getElementById('dq-need').value.trim()){alert('Please tell us what you need');return}
+ if(sb){const {error}=await sb.from('enquiries').insert({client_name:currentName(),creator_name:name,need:document.getElementById('dq-need').value,budget:(document.getElementById('dq-budget')||{}).value||'',timeline:(document.getElementById('dq-time')||{}).value||'',message:(document.getElementById('dq-msg')||{}).value||''});
+ if(error){alert('Enquiry failed: '+error.message);return}}
  document.getElementById('view-discuss').innerHTML=`<button class="back" onclick="showHome()">← Back to feed</button>
  <div style="text-align:center;padding:70px 0">
   <div style="font-size:56px;color:#C8F539">*</div>
@@ -953,8 +955,9 @@ addEventListener('DOMContentLoaded',()=>setTimeout(syncProfile,600));
 async function loadCreators(){if(!sb)return;const {data}=await sb.from('profiles').select('*').eq('role','Creator');
  if(data&&data.length){CREATORS.length=0;data.forEach(r=>CREATORS.push([r.name,(r.category||'Creator')+' · '+(r.city||''),(r.name||'C')[0].toUpperCase(),r.available?1:0]));if(window.renderSidebarCreators)renderSidebarCreators()}}
 addEventListener('DOMContentLoaded',()=>setTimeout(loadCreators,700));
+function esc(x){return String(x||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 async function loadWorks(){if(!sb)return;const {data}=await sb.from('works').select('*').order('created_at',{ascending:false});
- if(data){works.length=0;data.forEach((r,i)=>works.push({id:i,t:r.title,plain:r.title,cat:r.category,tag:(r.category||'').toUpperCase(),d:'NEW',g:r.thumb||thumbFor(r.link||''),c:r.creator_name,s:r.city||r.category,a:(r.creator_name||'C')[0].toUpperCase(),av:1,cls:'s4',link:r.link}));render()}}
+ if(data){works.length=0;data.forEach((r,i)=>works.push({id:i,t:esc(r.title),plain:r.title,cat:r.category,tag:(r.category||'').toUpperCase(),d:'NEW',g:r.thumb||thumbFor(r.link||''),c:esc(r.creator_name),s:r.city||r.category,a:(r.creator_name||'C')[0].toUpperCase(),av:1,cls:'s4',link:r.link}));render()}}
 addEventListener('DOMContentLoaded',()=>setTimeout(loadWorks,300));
 async function publishDone(){
  const link=document.getElementById('pub-link').value.trim();
@@ -967,7 +970,7 @@ async function publishDone(){
  msg.textContent='Publishing...';
  if(sb){const {data:u}=await sb.auth.getUser();
   if(!u||!u.user){msg.textContent='Please sign in first, then publish.';return}
-  const {error}=await sb.from('works').insert({creator_id:u.user.id,creator_name:currentName(),title:title,category:cat,link:link,thumb:thumbFor(link)});
+  const {error}=await sb.from('works').insert({creator_id:u.user.id,creator_name:currentName(),title:title,category:cat,link:link,thumb:thumbFor(link),contribution:(document.querySelectorAll('#view-publish input')[2]||{}).value||'',credits:(document.querySelectorAll('#view-publish input')[3]||{}).value||'',about:(document.querySelector('#view-publish textarea')||{}).value||''});
   if(error){msg.textContent='Publish failed: '+error.message;return}
   await loadWorks();}
  msg.textContent='Work published ✦ Saved live for everyone.';
@@ -985,7 +988,7 @@ function toggleProfileMenu(){
  m.style.display=m.style.display==='none'?'block':'none';
 }
 function hideProfileMenu(){document.getElementById('profileMenu').style.display='none'}
-function doLogout(){
+async function doLogout(){if(sb)await sb.auth.signOut();
  try{localStorage.removeItem('wach_user')}catch(e){}
  hideProfileMenu();
  document.getElementById('signinBtn').textContent='Sign In';
