@@ -1012,9 +1012,9 @@ async function doRegister(){
  if(!name){msg.textContent='Please enter your name';return}
  if(!email.includes('@')){msg.textContent='Please enter a valid email';return}
  if(pass.length<8){msg.textContent='Password minimum 8 characters';return}
- try{localStorage.setItem('wach_user',JSON.stringify({name,role:siRole,email}))}catch(e){}
  if(sb){const {data,error}=await sb.auth.signUp({email,password:pass});
   if(error){msg.textContent=error.message;return}
+  try{localStorage.setItem('wach_user',JSON.stringify({name,role:siRole,email}))}catch(e){}
   if(data.user)await sb.from('profiles').insert({id:data.user.id,name,role:siRole,city:document.getElementById('rg-city')?document.getElementById('rg-city').value:''});}
  msg.textContent='Account created ✓ Check your email to confirm, then sign in.';
  applyUser();setTimeout(showHome,900);
