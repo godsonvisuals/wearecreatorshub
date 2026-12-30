@@ -36,6 +36,8 @@ function embedFor(link){
 }
 const $=id=>document.getElementById(id);
 const isCreator=()=>state.profile&&state.profile.role==='Creator';
+const isClient=()=>state.profile&&state.profile.role==='Client';
+let enquiryInFlight=false;
 
 /* ===== UI navigation ===== */
 function show(view){
@@ -66,9 +68,9 @@ async function refreshAuth(){
   renderAuth();
 }
 function renderAuth(){
-  const chip=$('userChip'),btn=$('signinBtn'),out=$('logoutBtn');
-  if(state.user&&state.profile){chip.textContent=state.profile.name+' · '+state.profile.role;btn.hidden=true;out.hidden=false;}
-  else{chip.textContent='';btn.hidden=false;out.hidden=true;}
+  const chip=$('userChip'),btn=$('signinBtn'),out=$('logoutBtn'),mOut=$('mobileLogoutBtn');
+  if(state.user&&state.profile){chip.textContent=state.profile.name+' · '+state.profile.role;btn.hidden=true;out.hidden=false;if(mOut)mOut.hidden=false;}
+  else{chip.textContent='';btn.hidden=false;out.hidden=true;if(mOut)mOut.hidden=true;}
 }
 async function signIn(){
   const email=$('si-email').value.trim(),pass=$('si-pass').value,msg=$('si-msg');
@@ -138,11 +140,12 @@ function openWork(id){
    <p class="muted">✦ This project belongs to the credited people. Anyone else claiming it must show proof.</p>
    <button class="btn ghost" id="wProfile">View Profile</button>
    ${own?'<button class="btn ghost" id="wEdit">Edit Title</button><button class="btn ghost" id="wDelete">Delete Work</button>'
-        :'<button class="btn primary" id="wDiscuss">Discuss Project</button>'}`;
+        :(!state.profile||isClient())?'<button class="btn primary" id="wDiscuss">Discuss Project</button>'
+        :'<p class="muted">Project discussions are initiated by client accounts.</p>'}`;
   show('work');bindNav($('view-work'));
   $('wProfile').onclick=()=>openProfile(w.creator_id);
   if(own){$('wDelete').onclick=()=>deleteWork(w.id);$('wEdit').onclick=()=>editWork(w);}
-  else $('wDiscuss').onclick=()=>openDiscuss(w.creator_id,w.creator_name);
+  else if($('wDiscuss'))$('wDiscuss').onclick=()=>openDiscuss(w.creator_id,w.creator_name);
 }
 async function publish(){
   if(!requireAuth())return;
@@ -184,7 +187,7 @@ async function openProfile(creatorId){
    ${client?'<div class="rate"><div><b>Client</b><span>Looking for creators</span></div></div>'
      :`<div class="rate">${p.show_rates&&p.rate?`<div><b>${esc(p.rate)}</b><span>Starting rate</span></div>`:''}
        ${p.languages?`<div><b>${esc(p.languages)}</b><span>Languages</span></div>`:''}</div>`}
-   ${!own&&!client?'<button class="btn primary" id="pDiscuss">Discuss Project</button>':''}
+   ${!own&&!client&&(!state.profile||isClient())?'<button class="btn primary" id="pDiscuss">Discuss Project</button>':''}
    ${own?'<button class="btn ghost" data-nav="settings">Edit Profile / Settings</button>':''}
    <h3>Portfolio</h3><div class="grid">${mine.length?mine.map(cardHtml).join(''):'<p class="muted">No work published yet.</p>'}</div>`;
   show('profile');bindNav($('view-profile'));
@@ -202,6 +205,7 @@ function renderCreators(){
 /* ===== Enquiries (participant IDs) ===== */
 function openDiscuss(creatorId,creatorName){
   if(!requireAuth())return;
+  if(!isClient()){alert('Only client accounts can start a project discussion. Creator-to-creator enquiries are not allowed.');return}
   if(state.user.id===creatorId){alert('You cannot discuss a project with yourself.');return}
   $('view-discuss').innerHTML=`<button class="link" data-nav="home">← Back</button>
    <h2>Discuss Project with ${esc(creatorName)}</h2>
@@ -212,12 +216,20 @@ function openDiscuss(creatorId,creatorName){
    <button class="btn primary" id="dqBtn">Send Enquiry ✦</button><p id="dq-status" role="status"></p>`;
   show('discuss');bindNav($('view-discuss'));
   $('dqBtn').onclick=async()=>{
+    if(enquiryInFlight)return;
+    if(!isClient()){$('dq-status').textContent='Only client accounts can send enquiries.';return}
     const need=$('dq-need').value.trim();
     if(!need){$('dq-status').textContent='Tell us what you need.';return}
+    enquiryInFlight=true;$('dqBtn').disabled=true;$('dq-status').textContent='Sending…';
+    const {data:dup,error:dupErr}=await sb.from('enquiries').select('id')
+      .eq('client_id',state.user.id).eq('creator_id',creatorId).eq('need',need).limit(1);
+    if(dupErr){enquiryInFlight=false;$('dqBtn').disabled=false;$('dq-status').textContent='Enquiry failed: '+dupErr.message;return}
+    if(dup&&dup.length){enquiryInFlight=false;$('dq-status').textContent='This enquiry was already sent to this creator.';return}
     const {error}=await sb.from('enquiries').insert({client_id:state.user.id,creator_id:creatorId,
       client_name:state.profile.name,creator_name:creatorName,need,budget:$('dq-budget').value,
       timeline:$('dq-time').value,message:$('dq-msg').value.trim()});
-    if(error){$('dq-status').textContent='Enquiry failed: '+error.message;return}
+    enquiryInFlight=false;
+    if(error){$('dqBtn').disabled=false;$('dq-status').textContent='Enquiry failed: '+error.message;return}
     $('view-discuss').innerHTML='<h2>Enquiry <em>sent.</em></h2><p class="muted">The creator will review and send a quotation.</p>';
   };
 }
@@ -229,7 +241,7 @@ async function loadEnquiries(){
   box.innerHTML=data.length?data.map(e=>`<div class="msg"><b>${esc(e.client_name)} → ${esc(e.creator_name)}</b>
     <p>${esc(e.need)} · ${esc(e.budget)} · ${esc(e.timeline)}</p><p class="muted">${esc(e.message||'')}</p>
     ${e.reply?'<p>Reply: '+esc(e.reply)+'</p>':''}${e.quotation?'<p>Quotation: '+esc(e.quotation)+'</p>':''}
-    <button class="btn ghost" data-reply="${esc(e.id)}">Reply / Quotation</button></div>`).join('')
+    ${e.creator_id===state.user.id?`<button class="btn ghost" data-reply="${esc(e.id)}">Reply / Quotation</button>`:''}</div>`).join('')
     :'<p class="muted">No enquiries yet.</p>';
   box.querySelectorAll('[data-reply]').forEach(el=>el.onclick=async()=>{
     const reply=prompt('Reply');if(reply===null)return;
@@ -253,9 +265,31 @@ async function saveSettings(){
     rate:$('st-rate').value.trim(),available:$('st-available').checked,
     show_city:$('st-showcity').checked,show_rates:$('st-showrates').checked};
   if(!patch.name){$('st-msg').textContent='Name required.';return}
-  const {error}=await sb.from('profiles').update(patch).eq('id',state.user.id);
+  $('stBtn').disabled=true;
+  const {data:rows,error}=await sb.from('profiles').update(patch).eq('id',state.user.id).select('id,name,available,show_city,show_rates');
+  $('stBtn').disabled=false;
   if(error){$('st-msg').textContent='Save failed: '+error.message;return}
-  await refreshAuth();await loadCreators();$('st-msg').textContent='Settings saved ✓';
+  if(!rows||!rows.length){$('st-msg').textContent='Save failed: no profile row was updated.';return}
+  const {error:we}=await sb.from('works').update({creator_name:patch.name,available:patch.available}).eq('creator_id',state.user.id);
+  await refreshAuth();await loadCreators();await loadWorks();
+  const ok=state.profile&&state.profile.name===patch.name&&state.profile.available===patch.available;
+  $('st-msg').textContent=ok?('Settings saved ✓'+(we?' (work cards will sync on next publish)':'')):'Saved, but verification did not match — please reopen Settings.';
+}
+
+/* ===== Feedback ===== */
+async function sendFeedback(){
+  const msg=$('fb-msg'),text=$('fb-text').value.trim();
+  if(!text){msg.textContent='Please write your feedback.';return}
+  $('fbBtn').disabled=true;msg.textContent='Sending…';
+  try{
+    const r=await fetch('https://formsubmit.co/ajax/godsonjireh@gmail.com',{method:'POST',
+      headers:{'Content-Type':'application/json',Accept:'application/json'},
+      body:JSON.stringify({subject:'We Are Creators Hub feedback',role:$('fb-role').value,
+        rating:$('fb-rating').value,message:text,contact:$('fb-contact').value.trim()})});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    msg.textContent='Thank you! Your feedback has been received ✓';$('fb-text').value='';
+  }catch(e){msg.textContent='Feedback could not be sent. Please try again later.'}
+  $('fbBtn').disabled=false;
 }
 
 /* ===== Wiring ===== */
@@ -271,13 +305,13 @@ function init(){
     show('home');renderFeed();
   });
   $('pub-cat').innerHTML=CATS.slice(1).map(c=>`<option>${esc(c)}</option>`).join('');
-  $('search').addEventListener('input',e=>{state.query=e.target.value.trim().toLowerCase();show('home');renderFeed()});
+  $('search').addEventListener('input',e=>{state.query=e.target.value.trim().toLowerCase();if($('view-home').hidden)show('home');renderFeed()});
   document.querySelectorAll('.role').forEach(el=>el.onclick=()=>{
     state.role=el.dataset.role;
     document.querySelectorAll('.role').forEach(r=>r.classList.toggle('active',r.dataset.role===state.role));
   });
   $('siBtn').onclick=signIn;$('rgBtn').onclick=register;$('googleBtn').onclick=google;
-  $('forgotBtn').onclick=forgot;$('logoutBtn').onclick=logout;$('pubBtn').onclick=publish;$('stBtn').onclick=saveSettings;
+  $('forgotBtn').onclick=forgot;$('logoutBtn').onclick=logout;const mOut=$('mobileLogoutBtn');if(mOut)mOut.onclick=logout;const fb=$('fbBtn');if(fb)fb.onclick=sendFeedback;$('pubBtn').onclick=publish;$('stBtn').onclick=saveSettings;
   const mine=()=>{if(requireAuth())openProfile(state.user.id)};
   $('myProfileBtn').onclick=mine;$('mobileProfileBtn').onclick=mine;
   bindNav();

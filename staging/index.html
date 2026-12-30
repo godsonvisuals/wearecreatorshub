@@ -22,9 +22,13 @@
  <h4>You</h4>
  <button id="myProfileBtn">My Portfolio</button>
  <button data-nav="settings">Settings</button>
+ <button data-nav="earnings">Earnings</button>
  <button id="logoutBtn" hidden>Logout</button>
  <h4>Platform</h4>
  <button data-nav="about">About</button>
+ <button data-nav="terms">Terms &amp; Conditions</button>
+ <button data-nav="privacy">Privacy Policy</button>
+ <button data-nav="feedback">Give Feedback</button>
 </aside>
 <main>
  <section id="view-home" class="view">
@@ -84,11 +88,34 @@
   <button class="btn primary" id="stBtn">Save Settings</button><p id="st-msg" role="status"></p>
  </section>
  <section id="view-about" class="view" hidden><h2>About</h2><p>No entertainment. Only work. Show your work. Clients come to you.</p><p class="muted">Creators are the Kings. Discuss Project — never Hire Me. No follower counts, no rankings, no bidding. All creator features free.</p></section>
+
+ <section id="view-earnings" class="view" hidden><h2>Earnings</h2>
+  <p class="muted">No verified transactions yet. SafeStart payments are a demonstration until an authorized payment provider is integrated — no advance is locked and no payout is due from demo activity.</p>
+  <div class="rate"><div><b>Creator amount</b><span>Full agreed amount</span></div>
+  <div><b>Platform fee</b><span>5%, paid by the client</span></div>
+  <div><b>Creator features</b><span>Free</span></div></div></section>
+ <section id="view-terms" class="view" hidden><h2>Terms &amp; Conditions</h2>
+  <p><b>Your work, your rights.</b> Creators keep ownership of work they publish and must only publish work they have the right to share. Anyone claiming a credited project must show proof.</p>
+  <p><b>Creator-first.</b> Discuss Project — never Hire Me. No follower counts, popularity rankings, bidding wars, paid visibility or Creator Pro subscription. All creator-side features are free during the current launch phase.</p>
+  <p><b>Communication.</b> Only client accounts may start a project discussion. Creator-to-creator private messaging and enquiries are not allowed.</p>
+  <p><b>Payments.</b> SafeStart is currently a demonstration. No real payment, advance lock, refund or payout occurs until authorized payment processing is launched and its terms are published. The proposed platform fee is 5%, paid by the client; creators receive their full agreed amount.</p>
+  <p><b>Conduct.</b> Honest work only — no fake claims, spam or impersonation. Accounts that break these rules may be removed.</p></section>
+ <section id="view-privacy" class="view" hidden><h2>Privacy Policy</h2>
+  <p>We collect account details you provide (name, email, role, city and profile settings), work links you publish, and project enquiries between clients and creators.</p>
+  <p>Public visitors see published work and public profile information. City and rates are shown only when the creator enables them in Settings. Email addresses are not shown publicly.</p>
+  <p>Enquiries are visible only to the client who sent them and the creator they were sent to. We do not sell your data.</p>
+  <p>You can update your profile and privacy choices in Settings. Contact the platform owner through Give Feedback for account or data requests.</p></section>
+ <section id="view-feedback" class="view" hidden><h2>Give Feedback</h2>
+  <label>I am a<select id="fb-role"><option>Creator</option><option>Client / Business</option></select></label>
+  <label>Rating<select id="fb-rating"><option>5 — Super</option><option>4</option><option>3</option><option>2</option><option>1</option></select></label>
+  <label>What should we improve? *<textarea id="fb-text"></textarea></label>
+  <label>Contact (optional)<input id="fb-contact" placeholder="WhatsApp or email"></label>
+  <button class="btn primary" id="fbBtn">Send Feedback</button><p id="fb-msg" role="status"></p></section>
 </main></div>
 <nav class="bottomnav">
  <button data-nav="home">Home</button><button data-nav="creators">Creators</button>
  <button data-nav="publish">Publish</button><button data-nav="enquiries">Enquiries</button>
- <button id="mobileProfileBtn">Profile</button>
+ <button id="mobileProfileBtn">Profile</button><button id="mobileLogoutBtn" hidden>Logout</button>
 </nav>
 <script src="app.js"></script>
 </body></html>

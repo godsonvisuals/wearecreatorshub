@@ -1,4 +1,4 @@
-*{box-sizing:border-box}body{margin:0;background:#171717;color:#F3F1E7;font-family:Manrope,sans-serif}
+*{box-sizing:border-box}html,body{max-width:100%;overflow-x:hidden}body{margin:0;background:#171717;color:#F3F1E7;font-family:Manrope,sans-serif}
 em{font-family:Fraunces,serif;color:#C8F539}button{font-family:inherit;cursor:pointer}
 .topbar{display:flex;align-items:center;gap:18px;padding:14px 22px;border-bottom:1px solid #2c2c2c;position:sticky;top:0;background:#171717;z-index:5}
 .logo{display:flex;align-items:center;gap:10px;color:#F3F1E7;text-decoration:none;font-weight:800;font-size:19px;white-space:nowrap}
@@ -31,7 +31,12 @@ label{display:block;margin:14px 0;font-weight:700}input,select,textarea{display:
 .msg{border:1px solid #2c2c2c;border-radius:14px;padding:16px;margin:12px 0;background:#1e1e1e}
 .bottomnav{display:none}
 @media(max-width:900px){.grid{grid-template-columns:repeat(2,1fr)}}
-@media(max-width:640px){.layout{grid-template-columns:1fr}.sidebar{display:none}.grid{grid-template-columns:1fr}
-#search{display:none}.top-actions .primary{display:none}main{padding:16px 16px 84px}
-.bottomnav{display:flex;position:fixed;bottom:0;left:0;right:0;background:#1b1b1b;border-top:1px solid #333;justify-content:space-around;padding:12px;z-index:6}
-.bottomnav button{background:none;border:0;color:#F3F1E7;font-weight:700}}
+@media(max-width:640px){.layout{grid-template-columns:minmax(0,1fr)}.sidebar{display:none}.grid{grid-template-columns:minmax(0,1fr)}
+.topbar{flex-wrap:wrap;padding:12px 14px;gap:10px}.logo{font-size:16px}.logo img{width:32px;height:32px}
+#search{display:block;order:3;flex:1 1 100%;max-width:none;min-width:0}
+.top-actions{margin-left:auto}.top-actions .primary{display:none}#userChip{display:none}
+main{padding:16px 16px 92px;min-width:0}.hero h1{font-size:30px}
+.bottomnav{display:flex;position:fixed;bottom:0;left:0;right:0;background:#1b1b1b;border-top:1px solid #333;justify-content:space-around;gap:2px;padding:12px 6px;z-index:6;overflow-x:auto}
+.bottomnav button{background:none;border:0;color:#F3F1E7;font-weight:700;font-size:13px;padding:4px 6px;white-space:nowrap}}
+
+img,iframe{max-width:100%}.grid>*{min-width:0}.card{width:100%}.chips{max-width:100%;scrollbar-width:none}
