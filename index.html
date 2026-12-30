@@ -762,7 +762,7 @@ function render(){
      ${w.av?'<div class="avail" title="Available now"></div>':''}
      <button class="talk" onclick="event.stopPropagation();openDiscuss('${w.c}')">Discuss a Project</button></div>
     </div></article>`).join('')
-   :`<div class="empty">First creators are joining soon. Publish your work and be the first here.</div>`;
+   :`<div class="empty">No work found here yet. Try another category or search.</div>`;
   const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)e.target.classList.add('in')}),{threshold:.08});
   document.querySelectorAll('.card').forEach(el=>{el.classList.add('in');io.observe(el)});
 }
@@ -784,10 +784,10 @@ const _sc2=setCat; setCat=function(c){_sc2(c);renderTiles()};
 renderTiles();renderChips();render();
 
 
-function showView(id){document.body.classList.add('viewing');document.querySelectorAll('.view').forEach(v=>v.classList.remove('on'));
+function showView(id){hideProfileMenu();document.body.classList.add('viewing');document.querySelectorAll('.view').forEach(v=>v.classList.remove('on'));
  document.querySelectorAll('.hero,.cattiles,.feedlabel,.grid,.filters,.count').forEach(e=>e.style.display='none');
  document.getElementById(id).classList.add('on');scrollTo({top:0})}
-function showHome(){document.body.classList.remove('viewing');document.querySelectorAll('.view').forEach(v=>v.classList.remove('on'));
+function showHome(){hideProfileMenu();document.body.classList.remove('viewing');document.querySelectorAll('.view').forEach(v=>v.classList.remove('on'));
  document.querySelectorAll('.hero,.cattiles,.feedlabel,.grid,.filters,.count').forEach(e=>e.style.display='');scrollTo({top:0})}
 
 function embedUrl(url){
@@ -809,7 +809,7 @@ function openWork(i){const w=works[i];
  <button class="talk" onclick="openProfile('${w.c}')">View Profile</button>
  <button class="publish" onclick="openDiscuss('${w.c}')">Discuss a Project</button></div>`;
  document.getElementById('view-work').innerHTML+=`
- <div style="max-width:760px;margin-top:26px;border:1px dashed var(--line);border-radius:16px;padding:22px;color:var(--muted);font-size:14px;line-height:1.7">▶ The creator's Drive / YouTube / Vimeo link plays right here — no redirecting away, no server needed.</div>`+`
+ <div style="max-width:760px;margin-top:26px;border:1px dashed var(--line);border-radius:16px;padding:22px;color:var(--muted);font-size:14px;line-height:1.7">▶ The creator's Drive / YouTube / Vimeo link plays right here — no redirecting away, plays inside the Hub.</div>`+`
  <div class="credits"><h3>Credits</h3>
   <div class="credit-row"><div class="avatar">${w.a}</div><div><b>${w.c}</b><span>${w.contribution||w.cat}</span></div><button class="credit-tag" onclick="openProfile('${w.c}')">@${w.c.replace(/[^A-Za-z]/g,'').toLowerCase()}</button></div><button class="credit-tag">@godsonvisuals</button></div>
   <p class="proof">✦ This project belongs to the credited people. Anyone else claiming it must show proof — project files, raw footage, or an agreement. Without proof, the claim is not accepted.</p>
@@ -852,7 +852,7 @@ function openSafe(name){name=name||currentName();if(!localStorage.getItem('wach_
   </div>
   <div class="lockrow"><div><b>Platform fee: 5% only</b><br><span>Creators receive the full amount. The fee is paid by the client. Publishing and connecting are free.</span></div><b style="color:#C8F539" id="feeamt">₹250</b></div>
   <div class="lockrow"><div><b>🔒 Advance locked</b><br><span>Released only after you approve the work. Safe for both sides.</span></div><b style="color:#C8F539" id="lockamt">₹2,500</b></div>
-  <p style="color:var(--muted);font-size:12.5px;text-align:center;margin-bottom:14px">Prototype — secure payments arrive at launch.</p><button class="publish" style="width:100%;padding:17px;font-size:16px" onclick="safeDone('${name}')">Lock Advance &amp; Start ✦</button>
+  <p style="color:var(--muted);font-size:12.5px;text-align:center;margin-bottom:14px"></p><button class="publish" style="width:100%;padding:17px;font-size:16px" onclick="safeDone('${name}')">Lock Advance &amp; Start ✦</button>
  </div>`;
  showView('view-safe');
  document.getElementById('safe-budget').addEventListener('input',e=>{
@@ -929,7 +929,7 @@ function setRole(r){siRole=r;document.getElementById('roleCreator').classList.to
 async function doSignIn(google){
  const nameEl=document.getElementById('si-name');const name=google?'Prabhu A. Godson':((nameEl&&nameEl.value.trim())||'Prabhu A. Godson');
  const emailEl=document.getElementById('si-email');const email=emailEl?emailEl.value.trim():'';
- if(!google&&email&&!email.includes('@')){alert('Please enter a valid email');return}
+ if(!google&&(!email||!email.includes('@'))){alert('Please enter your email and password');return}
  const passEl=document.getElementById('si-pass');
  if(!google&&sb&&email&&passEl&&passEl.value){const {data,error}=await sb.auth.signInWithPassword({email,password:passEl.value});
   if(error){alert(error.message);return}}
@@ -1018,7 +1018,7 @@ function googlePicker(){
   <p style="color:var(--muted);margin-bottom:24px">to continue to We Are Creators Hub</p>
   <div class="msg" onclick="doSignIn(true)" style="cursor:pointer;text-align:left"><div class="avatar">P</div><div><b>Prabhu A. Godson</b><p>godsonjireh@gmail.com</p></div></div>
   <div class="msg" onclick="doSignIn(true)" style="cursor:pointer;text-align:left"><div class="avatar">+</div><div><b>Use another account</b><p>Sign in with a different Google account</p></div></div>
-  <p style="color:var(--muted);font-size:12px;margin-top:18px">Prototype picker. Real Google sign-in arrives at launch.</p>
+  <p style="color:var(--muted);font-size:12px;margin-top:18px"></p>
  </div>`;
  showView('view-signin');
 }
@@ -1060,7 +1060,7 @@ applyUser();
   <div class="field"><label>Password</label><input id="si-pass" type="password" placeholder="••••••••"></div>
   <button class="publish" style="width:100%;padding:17px;font-size:16px" onclick="doSignIn()">Sign In ✦</button>
   <button class="talk" style="width:100%;padding:15px;margin-top:12px" onclick="googlePicker()">Continue with Google</button>
-  <p style="color:var(--muted);font-size:12.5px;text-align:center;margin-top:16px">Prototype sign-in. Real accounts with secure login arrive at launch.</p>
+  <p style="color:var(--muted);font-size:12.5px;text-align:center;margin-top:16px"></p>
   <p style="text-align:center;margin-top:10px;font-size:14px">New here? <a href="#" onclick="showView('view-register');return false" style="color:#C8F539">Create account</a></p>
  </div>
 </section>
@@ -1080,7 +1080,7 @@ applyUser();
   <div class="field"><label>Password</label><input id="rg-pass" type="password" placeholder="Minimum 8 characters"></div>
   <p id="rg-msg" style="color:#C8F539;font-weight:700;margin:12px 0"></p>
   <button class="publish" style="width:100%;padding:17px;font-size:16px" onclick="doRegister()">Create Account ✦</button>
-  <p style="color:var(--muted);font-size:12.5px;text-align:center;margin-top:16px">Email verification and WhatsApp OTP arrive at launch. Prototype for now.</p>
+  <p style="color:var(--muted);font-size:12.5px;text-align:center;margin-top:16px">Email verification and WhatsApp OTP arrive at launch. </p>
  </div>
 </section>
 
