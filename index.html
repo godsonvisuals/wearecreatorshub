@@ -665,7 +665,7 @@ h1{font-weight:800}
   <div class="side-label">CREATORS</div>
   <div id="sidecreators"></div>
   <div class="side-label">YOU</div>
-  <div class="side-item" onclick="openProfile('Prabhu A. Godson')"><span class="ic">◉</span>My Portfolio</div>
+  <div class="side-item" onclick="openProfile(currentName())"><span class="ic">◉</span>My Portfolio</div>
   <div class="side-item" onclick="showView('view-messages')"><span class="ic">✉</span>Project Enquiries</div>
   <div class="side-item" onclick="showView('view-earnings')"><span class="ic">₹</span>Earnings</div>
   <div class="side-item" onclick="showView('view-settings')"><span class="ic">⚙</span>Settings</div>
@@ -817,14 +817,14 @@ function openWork(i){const w=works[i];
   <p class="proof">✦ This project belongs to the credited people. Anyone else claiming it must show proof — project files, raw footage, or an agreement. Without proof, the claim is not accepted.</p>
  </div>`;
  showView('view-work')}
-function openProfile(name){const c=CREATORS.find(x=>x[0]===name)||CREATORS[0];
+function openProfile(name){let u=null;try{u=JSON.parse(localStorage.getItem('wach_user'))}catch(e){} const c=CREATORS.find(x=>x[0]===name)||[name||(u?u.name:'Creator'),(u?u.role:'Creator'),(name||'C')[0].toUpperCase(),1];
  const mine=works.map((w,i)=>[w,i]).filter(([w])=>w.c===name);
  document.getElementById('view-profile').innerHTML=`<button class="back" onclick="showHome()">← Back</button>
  <div class="profile-head"><div class="avatar">${c[2]}</div><div><h2>${c[0]}</h2><p style="color:var(--muted);margin-top:8px">${c[1]} ${c[3]?'· <span style="color:#C8F539">● Available now</span>':''}</p></div>
  <button class="publish" style="margin-left:auto" onclick="openDiscuss('${c[0]}')">Discuss a Project</button></div>
  <div class="rate"><div><b>₹4,999+</b><span>Per video</span></div><div><b>3–5 days</b><span>Delivery</span></div><div><b>Tamil · English</b><span>Languages</span></div></div>
  <button class="phone-only" style="width:100%;margin:18px 0 4px;background:#1d1d1d;border:1px solid #333;color:#F3F1E7;border-radius:14px;padding:16px;font-family:'Manrope',sans-serif;font-weight:700;font-size:15px;text-align:left;cursor:pointer" onclick="showView('view-settings')">⚙&nbsp; Settings</button>
- <div class="grid" style="padding:10px 0 0">${(mine.length?mine:works.slice(0,6).map((w,i)=>[w,i])).map(([w,i])=>`
+ <div class="grid" style="padding:10px 0 0">${(mine.length?mine:[]).map(([w,i])=>`
   <article class="card s4" onclick="openWork(${w.id})"><div class="thumb"><div class="bg" style="background-image:url(${w.g});background-size:cover;background-position:center"></div><div class="dur">${w.d}</div></div>
   <div class="info"><div class="tag">${w.tag}</div><h3>${w.t}</h3></div></article>`).join('')}</div>`;
  showView('view-profile')}
