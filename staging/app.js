@@ -1,7 +1,7 @@
 'use strict';
 /* ===== Config ===== */
-const SUPABASE_URL='https://dcqpduwposqmxlhraqfo.supabase.co';
-const SUPABASE_KEY='sb_publishable_ihk6rgDb-mcFisqPyHrcwQ_XbZ3Zvrh';
+const SUPABASE_URL='https://xeipjbfdqdfwfnjoueur.supabase.co';
+const SUPABASE_KEY='sb_publishable_8WcCTKEHUUX20ks0uTTvFA_lSGIbSMa';
 const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 const CATS=['All Work','Video Editing','AI Commercials','Animation','Design','Wedding Films','Music Video','Photography','Motion Graphics','Color Grading','Thumbnail Design','3D & VFX','Web Design','Art','Script Writing'];
 
