@@ -47,6 +47,17 @@ const $=id=>document.getElementById(id);
 const isCreator=()=>state.profile&&state.profile.role==='Creator';
 const isClient=()=>state.profile&&state.profile.role==='Client';
 let enquiryInFlight=false;
+let publishInFlight=false;
+let isRecoverySession=false; // true only from a recovery link / PASSWORD_RECOVERY event
+let refreshAuthPromise=null,refreshAuthQueued=false;
+const sentEnquiryKeys=new Set(); // same-content enquiries already sent this session (per account)
+let creatorsError='';
+const errText=e=>(e&&e.message)?e.message:'Network error — please check your connection and try again.';
+function syncCreatorNames(){ // keep work cards in step with the freshest known profile names
+  const names=new Map(state.creators.map(c=>[c.id,c.name]));
+  if(state.profile)names.set(state.profile.id,state.profile.name);
+  state.works.forEach(w=>{if(names.has(w.creator_id))w.creator_name=names.get(w.creator_id)});
+}
 
 /* ===== UI navigation ===== */
 function show(view){
@@ -63,7 +74,7 @@ function show(view){
   $('view-'+view).hidden=false;window.scrollTo(0,0);
   if(view==='enquiries')loadEnquiries();
   if(view==='settings')fillSettings();
-  if(view==='creators')renderCreators();
+  if(view==='creators'){renderCreators();loadCreators().then(renderCreators);}
 }
 function requireAuth(next){
   if(state.user)return true;
@@ -71,22 +82,45 @@ function requireAuth(next){
 }
 
 /* ===== Auth ===== */
-async function refreshAuth(){
-  const {data}=await sb.auth.getUser();
-  state.user=data.user||null;state.profile=null;state.profileError='';
-  if(state.user){
-    const {data:p,error:pe}=await sb.from('profiles').select('*').eq('id',state.user.id).maybeSingle();
-    if(pe)state.profileError='Profile could not be loaded: '+pe.message;
-    state.profile=p||null;
-    if(!state.profile&&!pe){ // first login after email verification / Google OAuth: create from preserved metadata
-      const md=state.user.user_metadata||{};
-      let intended='';try{intended=localStorage.getItem('wach_intended_role')||''}catch{}
-      const role=['Creator','Client'].includes(md.role)?md.role:(['Creator','Client'].includes(intended)?intended:'Creator');
-      const name=md.name||md.full_name||state.user.email?.split('@')[0]||'Creator';
-      const {data:np,error:ie}=await sb.from('profiles').insert({id:state.user.id,name,role,city:md.city||''}).select().single();
-      if(ie||!np){state.profile=null;state.profileError='Profile setup failed'+(ie?': '+ie.message:'')+'. Please sign out and try again, or contact support via Give Feedback.';}
-      else{state.profile=np;try{localStorage.removeItem('wach_intended_role')}catch{}}
+function refreshAuth(){ // dedupe concurrent calls; a call during a run queues one rerun (auth may have changed)
+  if(refreshAuthPromise){refreshAuthQueued=true;return refreshAuthPromise;}
+  refreshAuthPromise=(async()=>{
+    try{await refreshAuthOnce();}
+    finally{
+      refreshAuthPromise=null;
+      if(refreshAuthQueued){refreshAuthQueued=false;await refreshAuth();}
     }
+  })();
+  return refreshAuthPromise;
+}
+async function refreshAuthOnce(){
+  try{
+    const {data,error}=await sb.auth.getUser();
+    if(error&&!/session missing/i.test(error.message||''))throw error; // no session is normal for visitors
+    state.user=(data&&data.user)||null;state.profile=null;state.profileError='';
+    if(state.user){
+      const {data:p,error:pe}=await sb.from('profiles').select('*').eq('id',state.user.id).maybeSingle();
+      if(pe)state.profileError='Profile could not be loaded: '+pe.message;
+      state.profile=p||null;
+      if(!state.profile&&!pe){ // first login after email verification / Google OAuth: create from preserved metadata
+        const md=state.user.user_metadata||{};
+        let intended='';try{intended=localStorage.getItem('wach_intended_role')||''}catch{}
+        const role=['Creator','Client'].includes(md.role)?md.role:(['Creator','Client'].includes(intended)?intended:'Creator');
+        const name=md.name||md.full_name||state.user.email?.split('@')[0]||'Creator';
+        let {data:np,error:ie}=await sb.from('profiles').insert({id:state.user.id,name,role,city:md.city||''}).select().single();
+        if(ie){ // concurrent first-login may have created it first: re-select before failing
+          const {data:again,error:re}=await sb.from('profiles').select('*').eq('id',state.user.id).maybeSingle();
+          if(again&&!re){np=again;ie=null;}
+        }
+        if(ie||!np){state.profile=null;state.profileError='Profile setup failed'+(ie?': '+ie.message:'')+'. Please sign out and try again, or contact support via Give Feedback.';}
+        else{state.profile=np;try{localStorage.removeItem('wach_intended_role')}catch{}}
+      }
+      if(state.profile)syncCreatorNames();
+    }
+  }catch(e){
+    state.profileError='Could not verify your session: '+errText(e);
+    const msg=$('si-msg');if(msg&&!$('view-signin').hidden)msg.textContent=state.profileError;
+    const feed=$('feedMsg');if(feed&&!$('view-home').hidden)feed.textContent=state.profileError;
   }
   renderAuth();
 }
@@ -101,32 +135,73 @@ function renderAuth(){
 async function signIn(){
   const email=$('si-email').value.trim(),pass=$('si-pass').value,msg=$('si-msg');
   if(!email.includes('@')||!pass){msg.textContent='Enter email and password.';return}
-  const {error}=await sb.auth.signInWithPassword({email,password:pass});
-  if(error){msg.textContent=error.message;return} // no local login state on failure
-  await refreshAuth();show('home');
+  $('siBtn').disabled=true;
+  try{
+    const {error}=await sb.auth.signInWithPassword({email,password:pass});
+    if(error){msg.textContent=error.message;return} // no local login state on failure
+    isRecoverySession=false;$('si-pass').value='';
+    await refreshAuth();show('home');
+  }catch(e){msg.textContent='Sign-in failed: '+errText(e);}
+  finally{$('siBtn').disabled=false;}
 }
 async function register(){
   const name=$('rg-name').value.trim(),email=$('rg-email').value.trim(),
         city=$('rg-city').value.trim(),pass=$('rg-pass').value,msg=$('rg-msg');
   if(!name||!email.includes('@')||pass.length<8){msg.textContent='Name, valid email and 8+ character password required.';return}
-  const {data,error}=await sb.auth.signUp({email,password:pass,options:{data:{name,role:state.role,city},emailRedirectTo:location.origin+location.pathname}});
-  if(error){msg.textContent=error.message;return}
-  if(data.user&&data.session){
-    const {error:pe}=await sb.from('profiles').insert({id:data.user.id,name,role:state.role,city});
-    if(pe){msg.textContent='Account created but profile failed: '+pe.message;return}
-    await refreshAuth();show('home');
-  }else msg.textContent='Account created as '+state.role+'. Check your email to confirm — your name and role are preserved — then sign in.';
+  $('rgBtn').disabled=true;
+  try{
+    const {data,error}=await sb.auth.signUp({email,password:pass,options:{data:{name,role:state.role,city},emailRedirectTo:location.origin+location.pathname}});
+    if(error){msg.textContent=error.message;return}
+    if(data.user&&data.session){
+      let {error:pe}=await sb.from('profiles').insert({id:data.user.id,name,role:state.role,city}).select('id');
+      if(pe){ // insert may have raced refreshAuth: re-select before failing
+        const {data:again,error:re}=await sb.from('profiles').select('id').eq('id',data.user.id).maybeSingle();
+        if(again&&!re)pe=null;
+      }
+      if(pe){msg.textContent='Account created but profile failed: '+pe.message;return}
+      $('rg-pass').value='';await refreshAuth();show('home');
+    }else msg.textContent='Account created as '+state.role+'. Check your email to confirm — your name and role are preserved — then sign in.';
+  }catch(e){msg.textContent='Registration failed: '+errText(e);}
+  finally{$('rgBtn').disabled=false;}
 }
-async function google(){try{localStorage.setItem('wach_intended_role',state.role)}catch{}await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}})}
+async function google(){
+  const msg=$('si-msg'),btn=$('googleBtn');
+  try{localStorage.setItem('wach_intended_role',state.role)}catch{}
+  if(btn)btn.disabled=true;
+  try{
+    const {error}=await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}});
+    if(error){msg.textContent='Google sign-in failed: '+error.message;if(btn)btn.disabled=false;}
+    // on success the browser redirects to Google; leave the button disabled
+  }catch(e){msg.textContent='Google sign-in failed: '+errText(e);if(btn)btn.disabled=false;}
+}
 function clearSettingsFields(){
-  ['st-name','st-city','st-lang','st-rate'].forEach(id=>{const el=$(id);if(el)el.value=''});
+  ['st-name','st-city','st-lang','st-rate','st-cur-pass','st-new-pass','st-new-pass2'].forEach(id=>{const el=$(id);if(el)el.value=''});
   ['st-available','st-showcity','st-showrates'].forEach(id=>{const el=$(id);if(el)el.checked=false});
-  const msg=$('st-msg');if(msg)msg.textContent='';
+  ['st-msg','st-pass-msg'].forEach(id=>{const el=$(id);if(el)el.textContent=''});
 }
 function clearPasswordFields(){
-  ['si-pass','rg-pass','rc-pass','rc-pass2'].forEach(id=>{const el=$(id);if(el)el.value=''});
+  ['si-pass','rg-pass','rc-pass','rc-pass2','st-cur-pass','st-new-pass','st-new-pass2'].forEach(id=>{const el=$(id);if(el)el.value=''});
 }
-function clearLocalAuth(){state.user=null;state.profile=null;state.profileError='';clearSettingsFields();clearPasswordFields();try{localStorage.removeItem('wach_intended_role');Object.keys(localStorage).filter(k=>/^sb-xeipjbfdqdfwfnjoueur-auth-token/.test(k)).forEach(k=>localStorage.removeItem(k))}catch{}renderAuth()}
+function clearPublishForm(){
+  ['pub-link','pub-title','pub-contrib','pub-credits','pub-about'].forEach(id=>{const el=$(id);if(el)el.value=''});
+  const cat=$('pub-cat');if(cat&&cat.options.length)cat.selectedIndex=0;
+}
+function clearDrafts(){ // private drafts never survive logout; public works/creators stay loaded
+  clearPublishForm();
+  const pubMsg=$('pub-msg');if(pubMsg)pubMsg.textContent='';
+  const discuss=$('view-discuss');if(discuss)discuss.innerHTML=''; // regenerated by openDiscuss
+  ['fb-text','fb-contact'].forEach(id=>{const el=$(id);if(el)el.value=''});
+  ['fb-role','fb-rating'].forEach(id=>{const el=$(id);if(el)el.selectedIndex=0});
+  const fbMsg=$('fb-msg');if(fbMsg)fbMsg.textContent='';
+  clearSettingsFields();clearPasswordFields();
+  state.query='';state.cat='All Work';
+  const search=$('search');if(search)search.value='';
+  document.querySelectorAll('#catChips .chip').forEach(ch=>ch.classList.toggle('active',ch.dataset.cat==='All Work'));
+  const enq=$('enquiryList');if(enq)enq.innerHTML='';
+  sentEnquiryKeys.clear();enquiryInFlight=false;publishInFlight=false;isRecoverySession=false;
+  renderFeed();
+}
+function clearLocalAuth(){state.user=null;state.profile=null;state.profileError='';clearDrafts();try{localStorage.removeItem('wach_intended_role');Object.keys(localStorage).filter(k=>/^sb-xeipjbfdqdfwfnjoueur-auth-token/.test(k)).forEach(k=>localStorage.removeItem(k))}catch{}renderAuth()}
 async function attemptSignOut(){
   try{const {error}=await sb.auth.signOut();return error||null}
   catch(e){return e instanceof Error?e:new Error(String(e))}
@@ -156,42 +231,81 @@ async function sendRecovery(){
   const email=$('rc-email').value.trim(),msg=$('rc-msg');
   if(!email.includes('@')){msg.textContent='Enter your account email.';return}
   $('rcSendBtn').disabled=true;
-  const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});
-  $('rcSendBtn').disabled=false;
-  msg.textContent=error?error.message:'Password reset email sent. Open the link in that email to set a new password.';
+  try{
+    const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});
+    msg.textContent=error?error.message:'Password reset email sent. Open the link in that email to set a new password.';
+  }catch(e){msg.textContent='Could not send reset email: '+errText(e);}
+  finally{$('rcSendBtn').disabled=false;}
 }
-async function updatePassword(){
+async function updatePassword(){ // recovery-link sessions only; signed-in users use Settings
   const pass=$('rc-pass').value,pass2=$('rc-pass2').value,msg=$('rc-msg');
+  if(!isRecoverySession){msg.textContent='This form only works from a password-reset email link. If you are signed in, change your password in Settings instead.';return}
   if(pass.length<8){msg.textContent='New password must be at least 8 characters.';return}
   if(pass!==pass2){msg.textContent='Passwords do not match.';return}
-  const {data}=await sb.auth.getSession();
-  if(!data.session){msg.textContent='Recovery link is invalid or expired. Request a new reset email above.';return}
   $('rcUpdateBtn').disabled=true;
-  const {error}=await sb.auth.updateUser({password:pass});
-  $('rcUpdateBtn').disabled=false;
-  if(error){msg.textContent='Password update failed: '+error.message;return}
+  try{
+    const {data,error:se}=await sb.auth.getSession();
+    if(se)throw se;
+    if(!data.session){msg.textContent='Recovery link is invalid or expired. Request a new reset email above.';return}
+    const {error}=await sb.auth.updateUser({password:pass});
+    if(error){msg.textContent='Password update failed: '+error.message;return}
+  }catch(e){msg.textContent='Password update failed: '+errText(e);return}
+  finally{$('rcUpdateBtn').disabled=false;}
+  isRecoverySession=false;
   $('rc-pass').value='';$('rc-pass2').value='';
   history.replaceState(null,'',location.pathname);
   const signOutError=await attemptSignOut();clearLocalAuth();
   show('signin');$('si-msg').textContent='Password updated ✓ Sign in with your new password.'+(signOutError?' Note: server sign-out failed ('+signOutError.message+'); please sign out again after signing in.':'');
 }
-function checkRecoveryHash(){
+async function changePassword(){ // Settings: normal signed-in session, current password required
+  const cur=$('st-cur-pass').value,pass=$('st-new-pass').value,pass2=$('st-new-pass2').value,msg=$('st-pass-msg');
+  if(!state.user){msg.textContent='Sign in first.';return}
+  if(isRecoverySession){msg.textContent='Finish setting your new password from the reset link first.';return}
+  if(!cur){msg.textContent='Enter your current password. Google-only accounts: sign out and use Forgot password.';return}
+  if(pass.length<8){msg.textContent='New password must be at least 8 characters.';return}
+  if(pass!==pass2){msg.textContent='New passwords do not match.';return}
+  if(pass===cur){msg.textContent='New password must be different from your current password.';return}
+  $('stPassBtn').disabled=true;
+  try{
+    const {error:re}=await sb.auth.signInWithPassword({email:state.user.email,password:cur});
+    if(re){msg.textContent='Current password is incorrect.';return}
+    const {error}=await sb.auth.updateUser({password:pass});
+    if(error){msg.textContent='Password change failed: '+error.message;return}
+    $('st-cur-pass').value='';$('st-new-pass').value='';$('st-new-pass2').value='';
+    msg.textContent='Password changed ✓';
+  }catch(e){msg.textContent='Password change failed: '+errText(e);}
+  finally{$('stPassBtn').disabled=false;}
+}
+function checkRecoveryHash(){ // also surfaces Google OAuth return errors (hash or query)
   const h=new URLSearchParams(location.hash.replace(/^#/,''));const q=new URLSearchParams(location.search);
-  const err=h.get('error_description')||q.get('error_description');
-  if(h.get('type')==='recovery'||q.get('type')==='recovery'){show('recovery');$('rc-msg').textContent='Set your new password below.';return true}
-  if(err){show('recovery');$('rc-msg').textContent='Recovery link problem: '+err+'. Request a new reset email.';return true}
+  const err=h.get('error_description')||q.get('error_description')||h.get('error')||q.get('error');
+  const type=h.get('type')||q.get('type');
+  if(type==='recovery'){
+    if(err){isRecoverySession=false;show('recovery');$('rc-msg').textContent='Recovery link problem: '+err+'. Request a new reset email.';history.replaceState(null,'',location.pathname);return true}
+    isRecoverySession=true;show('recovery');$('rc-msg').textContent='Set your new password below.';return true;
+  }
+  if(err){ // e.g. Google OAuth denied/failed — not a recovery problem
+    isRecoverySession=false;show('signin');
+    $('si-msg').textContent='Sign-in failed: '+err+'. Please try again.';
+    history.replaceState(null,'',location.pathname);return true;
+  }
   return false;
 }
 
 /* ===== Works ===== */
 async function loadWorks(){
-  const {data,error}=await sb.from('public_works').select('*').order('created_at',{ascending:false});
-  if(error){$('feedMsg').textContent='Could not load work: '+error.message;return}
-  state.works=data||[];renderFeed();
+  try{
+    const {data,error}=await sb.from('public_works').select('*').order('created_at',{ascending:false});
+    if(error)throw error;
+    state.works=data||[];syncCreatorNames();renderFeed();
+  }catch(e){$('feedMsg').textContent='Could not load work: '+errText(e);} // keep any works already shown
 }
 async function loadCreators(){
-  const {data}=await sb.from('public_profiles').select('*').eq('role','Creator').order('created_at',{ascending:false});
-  state.creators=data||[];
+  try{
+    const {data,error}=await sb.from('public_profiles').select('*').eq('role','Creator').order('created_at',{ascending:false});
+    if(error)throw error;
+    state.creators=data||[];creatorsError='';syncCreatorNames();
+  }catch(e){creatorsError='Could not load creators: '+errText(e);$('feedMsg').textContent=creatorsError;}
 }
 function filteredWorks(){
   return state.works.filter(w=>
@@ -211,8 +325,18 @@ function renderFeed(){
   $('grid').innerHTML=list.map(cardHtml).join('');
   $('grid').querySelectorAll('[data-work]').forEach(el=>el.onclick=()=>openWork(el.dataset.work));
 }
-function openWork(id){
-  const w=state.works.find(x=>String(x.id)===String(id));if(!w)return;
+async function openWork(id){
+  let w=state.works.find(x=>String(x.id)===String(id));
+  try{ // fresh row so title/creator_name/available are never stale
+    const {data,error}=await sb.from('public_works').select('*').eq('id',id).maybeSingle();
+    if(error)throw error;
+    if(!data){alert('This work is no longer available.');await loadWorks();show('home');return}
+    w=data;
+    const i=state.works.findIndex(x=>String(x.id)===String(id));
+    if(i>=0)state.works[i]=w;else state.works.unshift(w);
+    syncCreatorNames();
+  }catch(e){if(!w){alert('Could not load this work: '+errText(e));return}} // fall back to cached copy on network failure
+  if(!w)return;
   const embed=embedFor(w.link||''),own=state.user&&state.user.id===w.creator_id;
   $('view-work').innerHTML=`<button class="link" data-nav="home">← Back</button>
    <h2>${esc(w.title)}</h2>
@@ -231,38 +355,67 @@ function openWork(id){
   else if($('wDiscuss'))$('wDiscuss').onclick=()=>openDiscuss(w.creator_id,w.creator_name);
 }
 async function publish(){
+  if(publishInFlight)return; // in-flight guard only: a genuine repeat after success is allowed
   if(!requireAuth())return;
   if(!isCreator()){$('pub-msg').textContent='Only creator accounts can publish work.';return}
   const link=safeWorkUrl($('pub-link').value),title=$('pub-title').value.trim(),cat=$('pub-cat').value;
   if(!link){$('pub-msg').textContent='Paste a valid YouTube, Vimeo or Google Drive link.';return}
   if(!title||!cat){$('pub-msg').textContent='Title and category are required.';return}
-  $('pubBtn').disabled=true;
-  const {error}=await sb.from('works').insert({creator_id:state.user.id,creator_name:state.profile.name,
-    title,category:cat,link,thumb:safeThumbUrl(thumbFor(link)),contribution:$('pub-contrib').value.trim(),
-    credits:$('pub-credits').value.trim(),about:$('pub-about').value.trim()});
-  $('pubBtn').disabled=false;
-  if(error){$('pub-msg').textContent='Publish failed: '+error.message;return} // no temp item, no false success
-  $('pub-msg').textContent='Work published ✦';await loadWorks();show('home');
+  publishInFlight=true;$('pubBtn').disabled=true;$('pub-msg').textContent='Publishing…';
+  try{
+    const {data:rows,error}=await sb.from('works').insert({creator_id:state.user.id,creator_name:state.profile.name,
+      available:!!state.profile.available, // preserve the creator's current availability on the new card
+      title,category:cat,link,thumb:safeThumbUrl(thumbFor(link)),contribution:$('pub-contrib').value.trim(),
+      credits:$('pub-credits').value.trim(),about:$('pub-about').value.trim()}).select('id');
+    if(error){$('pub-msg').textContent='Publish failed: '+error.message;return} // no temp item, no false success
+    if(!rows||!rows.length){$('pub-msg').textContent='Publish failed: no work row was created. Please try again.';return}
+    clearPublishForm(); // cleared form prevents an accidental identical re-submit
+    $('pub-msg').textContent='Work published ✦';await loadWorks();show('home');
+  }catch(e){$('pub-msg').textContent='Publish failed: '+errText(e);}
+  finally{publishInFlight=false;$('pubBtn').disabled=false;}
 }
 async function deleteWork(id){
   if(!confirm('Delete this work?'))return;
-  const {error}=await sb.from('works').delete().eq('id',id).eq('creator_id',state.user.id);
-  if(error){alert(error.message);return}
-  await loadWorks();show('home');
+  try{
+    const {data:rows,error}=await sb.from('works').delete().eq('id',id).eq('creator_id',state.user.id).select('id');
+    if(error){alert('Delete failed: '+error.message);return}
+    if(!rows||!rows.length){alert('Delete failed: this work was not deleted (it may already be gone).');await loadWorks();show('home');return}
+    await loadWorks();show('home');
+  }catch(e){alert('Delete failed: '+errText(e));}
 }
 async function editWork(w){
   const title=prompt('New title',w.title);if(!title||!title.trim())return;
-  const {error}=await sb.from('works').update({title:title.trim()}).eq('id',w.id).eq('creator_id',state.user.id);
-  if(error){alert(error.message);return}
-  await loadWorks();openWork(w.id);
+  try{
+    const {data:rows,error}=await sb.from('works').update({title:title.trim()}).eq('id',w.id).eq('creator_id',state.user.id).select('id,title');
+    if(error){alert('Edit failed: '+error.message);return}
+    if(!rows||!rows.length){alert('Edit failed: this work was not updated (it may already be gone).');await loadWorks();show('home');return}
+    if(rows[0].title!==title.trim()){alert('Edit saved but verification did not match — please reopen the work.');}
+    await loadWorks();openWork(w.id);
+  }catch(e){alert('Edit failed: '+errText(e));}
 }
 
 /* ===== Profile (creator_id only) ===== */
 async function openProfile(creatorId){
-  let p=state.creators.find(c=>c.id===creatorId);
-  if(!p){const {data}=await sb.from('public_profiles').select('*').eq('id',creatorId).maybeSingle();p=data;}
+  let p=null,mine=[],worksError='';
+  try{ // always fresh: never render a stale cached profile or portfolio
+    const {data,error}=await sb.from('public_profiles').select('*').eq('id',creatorId).maybeSingle();
+    if(error)throw error;
+    p=data;
+    if(p){
+      const {data:ws,error:we}=await sb.from('public_works').select('*').eq('creator_id',p.id).order('created_at',{ascending:false});
+      if(we)worksError=we.message;else mine=ws||[];
+    }
+  }catch(e){alert('Could not load this profile: '+errText(e));return}
   if(!p){alert('Profile not found');return}
-  const mine=state.works.filter(w=>w.creator_id===p.id);
+  if(worksError)mine=state.works.filter(w=>w.creator_id===p.id); // cached fallback, flagged below
+  else{ // replace this creator's cached works with the fresh set (drops deleted, adds new)
+    state.works=state.works.filter(w=>w.creator_id!==p.id).concat(mine)
+      .sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')));
+  }
+  const ci=state.creators.findIndex(c=>c.id===p.id);
+  if(ci>=0)state.creators[ci]=p;else if(p.role==='Creator')state.creators.unshift(p);
+  syncCreatorNames(); // fresh name propagates to every cached card for this creator
+  mine=mine.map(w=>({...w,creator_name:p.name}));
   const own=state.user&&state.user.id===p.id,client=p.role==='Client';
   $('view-profile').innerHTML=`<button class="link" data-nav="home">← Back</button>
    <h2>${esc(p.name)}</h2><p class="muted">${esc(p.role)}${p.show_city&&p.city?' · '+esc(p.city):''}
@@ -273,16 +426,16 @@ async function openProfile(creatorId){
        ${p.languages?`<div><b>${esc(p.languages)}</b><span>Languages</span></div>`:''}</div>
        ${!own&&(!state.profile||isClient())?'<button class="btn primary" id="pDiscuss">Discuss Project</button>':''}`}
    ${own?'<button class="btn ghost" data-nav="settings">Edit Profile / Settings</button>':''}
-   ${client?'':`<h3>Portfolio</h3><div class="grid">${mine.length?mine.map(cardHtml).join(''):'<p class="muted">No work published yet.</p>'}</div>`}`;
+   ${client?'':`<h3>Portfolio</h3>${worksError?'<p class="muted">Could not refresh this portfolio: '+esc(worksError)+' Showing the last loaded work.</p>':''}<div class="grid">${mine.length?mine.map(cardHtml).join(''):'<p class="muted">No work published yet.</p>'}</div>`}`;
   show('profile');bindNav($('view-profile'));
   $('view-profile').querySelectorAll('[data-work]').forEach(el=>el.onclick=()=>openWork(el.dataset.work));
   const d=$('pDiscuss');if(d)d.onclick=()=>openDiscuss(p.id,p.name);
 }
 function renderCreators(){
-  $('creatorList').innerHTML=state.creators.length?state.creators.map(c=>
+  $('creatorList').innerHTML=(creatorsError?'<p class="muted">'+esc(creatorsError)+'</p>':'')+(state.creators.length?state.creators.map(c=>
    `<button class="card" data-creator="${esc(c.id)}"><div class="info"><div class="tag">${esc(c.category||'Creator')}</div>
     <h3>${esc(c.name)}</h3><p class="muted">${c.show_city?esc(c.city||''):''}${c.available?' · ● Available':''}</p></div></button>`).join('')
-   :'<p class="muted">First creators are joining soon.</p>';
+   :'<p class="muted">First creators are joining soon.</p>');
   $('creatorList').querySelectorAll('[data-creator]').forEach(el=>el.onclick=()=>openProfile(el.dataset.creator));
 }
 
@@ -302,26 +455,33 @@ function openDiscuss(creatorId,creatorName){
   $('dqBtn').onclick=async()=>{
     if(enquiryInFlight)return;
     if(!isClient()){$('dq-status').textContent='Only client accounts can send enquiries.';return}
-    const need=$('dq-need').value.trim();
+    const need=$('dq-need').value.trim(),budget=$('dq-budget').value,
+          timeline=$('dq-time').value,message=$('dq-msg').value.trim();
     if(!need){$('dq-status').textContent='Tell us what you need.';return}
+    // Session-only same-content guard: a repeat with a different need/message/budget/timeline is a genuine new enquiry.
+    const key=JSON.stringify([state.user.id,creatorId,need,budget,timeline,message]);
+    if(sentEnquiryKeys.has(key)){$('dq-status').textContent='You already sent this exact enquiry in this session. Change the message, budget or timeline to send another.';return}
     enquiryInFlight=true;$('dqBtn').disabled=true;$('dq-status').textContent='Sending…';
-    const {data:dup,error:dupErr}=await sb.from('enquiries').select('id')
-      .eq('client_id',state.user.id).eq('creator_id',creatorId).eq('need',need).limit(1);
-    if(dupErr){enquiryInFlight=false;$('dqBtn').disabled=false;$('dq-status').textContent='Enquiry failed: '+dupErr.message;return}
-    if(dup&&dup.length){enquiryInFlight=false;$('dqBtn').disabled=false;$('dq-status').textContent='This enquiry was already sent to this creator.';return}
-    const {error}=await sb.from('enquiries').insert({client_id:state.user.id,creator_id:creatorId,
-      client_name:state.profile.name,creator_name:creatorName,need,budget:$('dq-budget').value,
-      timeline:$('dq-time').value,message:$('dq-msg').value.trim()});
-    enquiryInFlight=false;
-    if(error){$('dqBtn').disabled=false;$('dq-status').textContent='Enquiry failed: '+error.message;return}
-    $('view-discuss').innerHTML='<h2>Enquiry <em>sent.</em></h2><p class="muted">The creator will review and send a quotation.</p>';
+    try{
+      const {data:rows,error}=await sb.from('enquiries').insert({client_id:state.user.id,creator_id:creatorId,
+        client_name:state.profile.name,creator_name:creatorName,need,budget,timeline,message}).select('id');
+      if(error){$('dqBtn').disabled=false;$('dq-status').textContent='Enquiry failed: '+error.message;return}
+      if(!rows||!rows.length){$('dqBtn').disabled=false;$('dq-status').textContent='Enquiry failed: no enquiry row was created. Please try again.';return}
+      sentEnquiryKeys.add(key);
+      $('view-discuss').innerHTML='<h2>Enquiry <em>sent.</em></h2><p class="muted">The creator will review and send a quotation.</p>';
+    }catch(e){const b=$('dqBtn'),s=$('dq-status');if(b)b.disabled=false;if(s)s.textContent='Enquiry failed: '+errText(e);}
+    finally{enquiryInFlight=false;}
   };
 }
 async function loadEnquiries(){
   const box=$('enquiryList');
   if(!state.user){box.innerHTML='<p class="muted">Sign in to see your enquiries.</p>';return}
-  const {data,error}=await sb.from('enquiries').select('*').order('created_at',{ascending:false});
-  if(error){box.innerHTML='<p class="muted">Could not load: '+esc(error.message)+'</p>';return}
+  let data;
+  try{
+    const r=await sb.from('enquiries').select('*').order('created_at',{ascending:false});
+    if(r.error)throw r.error;
+    data=r.data||[];
+  }catch(e){box.innerHTML='<p class="muted">Could not load enquiries: '+esc(errText(e))+'</p>';return}
   box.innerHTML=data.length?data.map(e=>`<div class="msg"><b>${esc(e.client_name)} → ${esc(e.creator_name)}</b>
     <p>${esc(e.need)} · ${esc(e.budget)} · ${esc(e.timeline)}</p><p class="muted">${esc(e.message||'')}</p>
     ${e.reply?'<p>Reply: '+esc(e.reply)+'</p>':''}${e.quotation?'<p>Quotation: '+esc(e.quotation)+'</p>':''}
@@ -330,8 +490,14 @@ async function loadEnquiries(){
   box.querySelectorAll('[data-reply]').forEach(el=>el.onclick=async()=>{
     const reply=prompt('Reply');if(reply===null)return;
     const quotation=prompt('Quotation (optional)','')||'';
-    const {error}=await sb.from('enquiries').update({reply,quotation}).eq('id',el.dataset.reply);
-    if(error)alert(error.message);else loadEnquiries();
+    try{
+      const {data:rows,error}=await sb.from('enquiries').update({reply,quotation})
+        .eq('id',el.dataset.reply).eq('creator_id',state.user.id).select('id,reply,quotation');
+      if(error){alert('Reply failed: '+error.message);return}
+      if(!rows||!rows.length){alert('Reply failed: this enquiry was not updated (it may no longer exist).');loadEnquiries();return}
+      if(rows[0].reply!==reply||(rows[0].quotation||'')!==quotation)alert('Reply saved but verification did not match — please reopen Enquiries.');
+      loadEnquiries();
+    }catch(e){alert('Reply failed: '+errText(e));}
   });
 }
 
@@ -354,15 +520,28 @@ async function saveSettings(){
     rate:$('st-rate').value.trim(),available:$('st-available').checked,
     show_city:$('st-showcity').checked,show_rates:$('st-showrates').checked};
   if(!patch.name){$('st-msg').textContent='Name required.';return}
-  $('stBtn').disabled=true;
-  const {data:rows,error}=await sb.from('profiles').update(patch).eq('id',state.user.id).select('id,name,available,show_city,show_rates');
-  $('stBtn').disabled=false;
-  if(error){$('st-msg').textContent='Save failed: '+error.message;return}
-  if(!rows||!rows.length){$('st-msg').textContent='Save failed: no profile row was updated.';return}
-  const {error:we}=await sb.from('works').update({creator_name:patch.name,available:patch.available}).eq('creator_id',state.user.id);
-  await refreshAuth();await loadCreators();await loadWorks();
-  const ok=state.profile&&state.profile.name===patch.name&&state.profile.available===patch.available;
-  $('st-msg').textContent=ok?('Settings saved ✓'+(we?' (work cards will sync on next publish)':'')):'Saved, but verification did not match — please reopen Settings.';
+  $('stBtn').disabled=true;$('st-msg').textContent='Saving…';
+  const fields=['name','city','languages','rate','available','show_city','show_rates'];
+  const matches=row=>!!row&&fields.every(f=>(row[f]??'')===(patch[f]??'')||String(row[f]??'')===String(patch[f]??''));
+  try{
+    const {data:rows,error}=await sb.from('profiles').update(patch).eq('id',state.user.id)
+      .select('id,name,city,languages,rate,available,show_city,show_rates');
+    if(error){$('st-msg').textContent='Save failed: '+error.message;return}
+    if(!rows||!rows.length){$('st-msg').textContent='Save failed: no profile row was updated.';return}
+    if(!matches(rows[0])){$('st-msg').textContent='Saved, but verification of the returned profile did not match — please reopen Settings and check every field.';return}
+    let we=null;
+    try{ // sync denormalised creator_name/available on existing work cards (0 works is fine)
+      const r=await sb.from('works').update({creator_name:patch.name,available:patch.available})
+        .eq('creator_id',state.user.id).select('id,creator_name,available');
+      we=r.error||null;
+      if(!we&&r.data&&r.data.some(w=>w.creator_name!==patch.name||!!w.available!==patch.available))
+        we=new Error('work cards did not verify');
+    }catch(e){we=e;}
+    await refreshAuth();await loadCreators();await loadWorks();syncCreatorNames();
+    const ok=matches(state.profile);
+    $('st-msg').textContent=ok?('Settings saved ✓'+(we?' (work cards will sync on next publish: '+errText(we)+')':'')):'Saved, but verification did not match — please reopen Settings and check every field.';
+  }catch(e){$('st-msg').textContent='Save failed: '+errText(e);}
+  finally{$('stBtn').disabled=false;}
 }
 
 /* ===== Feedback ===== */
@@ -400,12 +579,12 @@ function init(){
     document.querySelectorAll('.role').forEach(r=>r.classList.toggle('active',r.dataset.role===state.role));
   });
   $('siBtn').onclick=signIn;$('rgBtn').onclick=register;$('googleBtn').onclick=google;
-  $('forgotBtn').onclick=openRecovery;$('rcSendBtn').onclick=sendRecovery;$('rcUpdateBtn').onclick=updatePassword;$('logoutBtn').onclick=logout;const mOut=$('mobileLogoutBtn');if(mOut)mOut.onclick=logout;const fb=$('fbBtn');if(fb)fb.onclick=sendFeedback;$('pubBtn').onclick=publish;$('stBtn').onclick=saveSettings;
+  $('forgotBtn').onclick=openRecovery;$('rcSendBtn').onclick=sendRecovery;$('rcUpdateBtn').onclick=updatePassword;$('logoutBtn').onclick=logout;const mOut=$('mobileLogoutBtn');if(mOut)mOut.onclick=logout;const fb=$('fbBtn');if(fb)fb.onclick=sendFeedback;$('pubBtn').onclick=publish;$('stBtn').onclick=saveSettings;const stPass=$('stPassBtn');if(stPass)stPass.onclick=changePassword;
   const mine=()=>{if(requireAuth())openProfile(state.user.id)};
   $('myProfileBtn').onclick=mine;$('mobileProfileBtn').onclick=mine;
   bindNav();
   // Never await Supabase calls inside onAuthStateChange (auth lock deadlock risk): defer all work.
-  sb.auth.onAuthStateChange((event)=>{setTimeout(()=>{if(event==='PASSWORD_RECOVERY'){show('recovery');$('rc-msg').textContent='Set your new password below.'}refreshAuth()},0)});
+  sb.auth.onAuthStateChange((event)=>{setTimeout(()=>{if(event==='PASSWORD_RECOVERY'){isRecoverySession=true;show('recovery');$('rc-msg').textContent='Set your new password below.'}if(event==='SIGNED_OUT')isRecoverySession=false;refreshAuth()},0)});
   checkRecoveryHash();refreshAuth().then(async()=>{await loadCreators();await loadWorks();});
 }
 document.addEventListener('DOMContentLoaded',init);
