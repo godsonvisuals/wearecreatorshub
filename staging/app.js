@@ -50,7 +50,8 @@ let enquiryInFlight=false;
 let publishInFlight=false;
 let isRecoverySession=false; // true only from a recovery link / PASSWORD_RECOVERY event
 let refreshAuthPromise=null,refreshAuthQueued=false;
-const sentEnquiryKeys=new Set(); // same-content enquiries already sent this session (per account)
+const ENQUIRY_DUPLICATE_WINDOW_MS=15000; // accidental-duplicate guard only: exact repeats are allowed again after 15s
+const sentEnquiryKeys=new Map(); // enquiry key -> timestamp (ms) of last successful send, per account; cleared on logout
 let creatorsError='';
 const errText=e=>(e&&e.message)?e.message:'Network error — please check your connection and try again.';
 function syncCreatorNames(){ // keep work cards in step with the freshest known profile names
@@ -198,7 +199,8 @@ function clearDrafts(){ // private drafts never survive logout; public works/cre
   const search=$('search');if(search)search.value='';
   document.querySelectorAll('#catChips .chip').forEach(ch=>ch.classList.toggle('active',ch.dataset.cat==='All Work'));
   const enq=$('enquiryList');if(enq)enq.innerHTML='';
-  sentEnquiryKeys.clear();enquiryInFlight=false;publishInFlight=false;isRecoverySession=false;
+  sentEnquiryKeys.clear(); // repeat-enquiry timestamps never survive logout
+  enquiryInFlight=false;publishInFlight=false;isRecoverySession=false;
   renderFeed();
 }
 function clearLocalAuth(){state.user=null;state.profile=null;state.profileError='';clearDrafts();try{localStorage.removeItem('wach_intended_role');Object.keys(localStorage).filter(k=>/^sb-xeipjbfdqdfwfnjoueur-auth-token/.test(k)).forEach(k=>localStorage.removeItem(k))}catch{}renderAuth()}
@@ -458,16 +460,18 @@ function openDiscuss(creatorId,creatorName){
     const need=$('dq-need').value.trim(),budget=$('dq-budget').value,
           timeline=$('dq-time').value,message=$('dq-msg').value.trim();
     if(!need){$('dq-status').textContent='Tell us what you need.';return}
-    // Session-only same-content guard: a repeat with a different need/message/budget/timeline is a genuine new enquiry.
+    // Accidental-duplicate guard only: block an exact repeat within 15s of the
+    // last successful send; a legitimate repeat after that window is allowed.
     const key=JSON.stringify([state.user.id,creatorId,need,budget,timeline,message]);
-    if(sentEnquiryKeys.has(key)){$('dq-status').textContent='You already sent this exact enquiry in this session. Change the message, budget or timeline to send another.';return}
+    const lastSentAt=sentEnquiryKeys.get(key);
+    if(lastSentAt!==undefined&&Date.now()-lastSentAt<ENQUIRY_DUPLICATE_WINDOW_MS){$('dq-status').textContent='You just sent this exact enquiry. Please wait a few seconds before sending it again.';return}
     enquiryInFlight=true;$('dqBtn').disabled=true;$('dq-status').textContent='Sending…';
     try{
       const {data:rows,error}=await sb.from('enquiries').insert({client_id:state.user.id,creator_id:creatorId,
         client_name:state.profile.name,creator_name:creatorName,need,budget,timeline,message}).select('id');
       if(error){$('dqBtn').disabled=false;$('dq-status').textContent='Enquiry failed: '+error.message;return}
       if(!rows||!rows.length){$('dqBtn').disabled=false;$('dq-status').textContent='Enquiry failed: no enquiry row was created. Please try again.';return}
-      sentEnquiryKeys.add(key);
+      sentEnquiryKeys.set(key,Date.now());
       $('view-discuss').innerHTML='<h2>Enquiry <em>sent.</em></h2><p class="muted">The creator will review and send a quotation.</p>';
     }catch(e){const b=$('dqBtn'),s=$('dq-status');if(b)b.disabled=false;if(s)s.textContent='Enquiry failed: '+errText(e);}
     finally{enquiryInFlight=false;}
