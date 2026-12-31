@@ -50,6 +50,15 @@ let enquiryInFlight=false;
 
 /* ===== UI navigation ===== */
 function show(view){
+  if(view==='publish'&&!isCreator()){ // form itself requires a Creator sign-in, not just submit
+    const signedIn=!!state.user;
+    view=signedIn?'home':'signin';
+    document.querySelectorAll('.view').forEach(v=>v.hidden=true);
+    $('view-'+view).hidden=false;window.scrollTo(0,0);
+    if(signedIn)$('feedMsg').textContent=state.profile?'Only Creator accounts can publish work.':'Your profile is still loading — please try Publish Work again in a moment.';
+    else $('si-msg').textContent='Please sign in with a Creator account to publish work.';
+    return;
+  }
   document.querySelectorAll('.view').forEach(v=>v.hidden=true);
   $('view-'+view).hidden=false;window.scrollTo(0,0);
   if(view==='enquiries')loadEnquiries();
@@ -86,6 +95,8 @@ function renderAuth(){
   if(state.user&&state.profile){chip.textContent=state.profile.name+' · '+state.profile.role;btn.hidden=true;out.hidden=false;if(mOut)mOut.hidden=false;}
   else if(state.user){chip.textContent=state.profileError||'Profile setup incomplete';btn.hidden=true;out.hidden=false;if(mOut)mOut.hidden=false;}
   else{chip.textContent='';btn.hidden=false;out.hidden=true;if(mOut)mOut.hidden=true;}
+  const mineBtn=$('myProfileBtn');if(mineBtn)mineBtn.textContent=isClient()?'My Profile':'My Portfolio';
+  const sv=$('view-settings');if(sv&&!sv.hidden)fillSettings();
 }
 async function signIn(){
   const email=$('si-email').value.trim(),pass=$('si-pass').value,msg=$('si-msg');
@@ -107,7 +118,15 @@ async function register(){
   }else msg.textContent='Account created as '+state.role+'. Check your email to confirm — your name and role are preserved — then sign in.';
 }
 async function google(){try{localStorage.setItem('wach_intended_role',state.role)}catch{}await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}})}
-function clearLocalAuth(){state.user=null;state.profile=null;state.profileError='';try{localStorage.removeItem('wach_intended_role');Object.keys(localStorage).filter(k=>/^sb-xeipjbfdqdfwfnjoueur-auth-token/.test(k)).forEach(k=>localStorage.removeItem(k))}catch{}renderAuth()}
+function clearSettingsFields(){
+  ['st-name','st-city','st-lang','st-rate'].forEach(id=>{const el=$(id);if(el)el.value=''});
+  ['st-available','st-showcity','st-showrates'].forEach(id=>{const el=$(id);if(el)el.checked=false});
+  const msg=$('st-msg');if(msg)msg.textContent='';
+}
+function clearPasswordFields(){
+  ['si-pass','rg-pass','rc-pass','rc-pass2'].forEach(id=>{const el=$(id);if(el)el.value=''});
+}
+function clearLocalAuth(){state.user=null;state.profile=null;state.profileError='';clearSettingsFields();clearPasswordFields();try{localStorage.removeItem('wach_intended_role');Object.keys(localStorage).filter(k=>/^sb-xeipjbfdqdfwfnjoueur-auth-token/.test(k)).forEach(k=>localStorage.removeItem(k))}catch{}renderAuth()}
 async function attemptSignOut(){
   try{const {error}=await sb.auth.signOut();return error||null}
   catch(e){return e instanceof Error?e:new Error(String(e))}
@@ -248,12 +267,13 @@ async function openProfile(creatorId){
   $('view-profile').innerHTML=`<button class="link" data-nav="home">← Back</button>
    <h2>${esc(p.name)}</h2><p class="muted">${esc(p.role)}${p.show_city&&p.city?' · '+esc(p.city):''}
    ${p.available&&!client?' · <span style="color:#C8F539">● Available now</span>':''}</p>
-   ${client?'<div class="rate"><div><b>Client</b><span>Looking for creators</span></div></div>'
+   ${client?`<div class="rate"><div><b>Client</b><span>Looking for creative talent</span></div></div>
+     ${own?'<button class="btn primary" data-nav="enquiries">Project Enquiries</button>':''}`
      :`<div class="rate">${p.show_rates&&p.rate?`<div><b>${esc(p.rate)}</b><span>Starting rate</span></div>`:''}
-       ${p.languages?`<div><b>${esc(p.languages)}</b><span>Languages</span></div>`:''}</div>`}
-   ${!own&&!client&&(!state.profile||isClient())?'<button class="btn primary" id="pDiscuss">Discuss Project</button>':''}
+       ${p.languages?`<div><b>${esc(p.languages)}</b><span>Languages</span></div>`:''}</div>
+       ${!own&&(!state.profile||isClient())?'<button class="btn primary" id="pDiscuss">Discuss Project</button>':''}`}
    ${own?'<button class="btn ghost" data-nav="settings">Edit Profile / Settings</button>':''}
-   <h3>Portfolio</h3><div class="grid">${mine.length?mine.map(cardHtml).join(''):'<p class="muted">No work published yet.</p>'}</div>`;
+   ${client?'':`<h3>Portfolio</h3><div class="grid">${mine.length?mine.map(cardHtml).join(''):'<p class="muted">No work published yet.</p>'}</div>`}`;
   show('profile');bindNav($('view-profile'));
   $('view-profile').querySelectorAll('[data-work]').forEach(el=>el.onclick=()=>openWork(el.dataset.work));
   const d=$('pDiscuss');if(d)d.onclick=()=>openDiscuss(p.id,p.name);
@@ -317,7 +337,12 @@ async function loadEnquiries(){
 
 /* ===== Settings persistence ===== */
 function fillSettings(){
-  if(!state.profile){$('st-msg').textContent='Sign in first.';return}
+  if(!state.profile){
+    clearSettingsFields(); // never leave a previous account's name/city on screen
+    $('st-msg').textContent=state.user?(state.profileError||'Your profile is still loading. Please reopen Settings in a moment.'):'Sign in first.';
+    return;
+  }
+  $('st-msg').textContent=''; // signed in: clear any stale 'Sign in first.'
   const p=state.profile;
   $('st-name').value=p.name||'';$('st-city').value=p.city||'';$('st-lang').value=p.languages||'';
   $('st-rate').value=p.rate||'';$('st-available').checked=!!p.available;
