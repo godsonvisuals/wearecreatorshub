@@ -76,6 +76,18 @@
   <label>Password (min 8) *<input id="rg-pass" type="password"></label>
   <button class="btn primary" id="rgBtn">Create Account</button><p id="rg-msg" role="status"></p>
  </section>
+ <section id="view-recovery" class="view" hidden>
+  <h2>Reset Password</h2>
+  <p class="muted">Enter your account email and we will send a secure reset link. Open that link to return here and set a new password.</p>
+  <label>Email<input id="rc-email" type="email" autocomplete="email"></label>
+  <button class="btn primary" id="rcSendBtn">Send Reset Email</button>
+  <h3>Set New Password</h3>
+  <p class="muted">Use this after opening the reset link from your email.</p>
+  <label>New password (min 8)<input id="rc-pass" type="password" autocomplete="new-password"></label>
+  <label>Confirm new password<input id="rc-pass2" type="password" autocomplete="new-password"></label>
+  <button class="btn primary" id="rcUpdateBtn">Update Password</button>
+  <p><button class="link" data-nav="signin">Back to Sign In</button></p><p id="rc-msg" role="status"></p>
+ </section>
  <section id="view-settings" class="view" hidden>
   <h2>Settings</h2>
   <label>Display name<input id="st-name"></label>
@@ -115,7 +127,9 @@
 <nav class="bottomnav">
  <button data-nav="home">Home</button><button data-nav="creators">Creators</button>
  <button data-nav="publish">Publish</button><button data-nav="enquiries">Enquiries</button>
- <button id="mobileProfileBtn">Profile</button><button id="mobileLogoutBtn" hidden>Logout</button>
+ <button id="mobileProfileBtn">Profile</button><button data-nav="terms">Terms</button>
+ <button data-nav="privacy">Privacy</button><button data-nav="feedback">Feedback</button>
+ <button id="mobileLogoutBtn" hidden>Logout</button>
 </nav>
 <script src="app.js"></script>
 </body></html>

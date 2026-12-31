@@ -6,7 +6,7 @@ const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 const CATS=['All Work','Video Editing','AI Commercials','Animation','Design','Wedding Films','Music Video','Photography','Motion Graphics','Color Grading','Thumbnail Design','3D & VFX','Web Design','Art','Script Writing'];
 
 /* ===== State (auth only from Supabase session) ===== */
-const state={user:null,profile:null,works:[],creators:[],cat:'All Work',query:'',role:'Creator'};
+const state={user:null,profile:null,profileError:'',works:[],creators:[],cat:'All Work',query:'',role:'Creator'};
 
 /* ===== Security helpers ===== */
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -17,6 +17,15 @@ function safeWorkUrl(raw){
     if(['youtube.com','youtu.be','vimeo.com','player.vimeo.com','drive.google.com'].includes(host))return u.href;
     return null;
   }catch{return null}
+}
+function safeThumbUrl(raw){
+  const rawStr=String(raw||'').trim();if(/['"()\\<>\s]/.test(rawStr))return '';
+  try{const u=new URL(rawStr);
+    if(u.protocol!=='https:'||u.username||u.password||(u.port&&u.port!=='443'))return '';
+    const host=u.hostname.toLowerCase();
+    const ok=['img.youtube.com','i.ytimg.com','drive.google.com','i.vimeocdn.com'].includes(host);
+    return ok?u.href:'';
+  }catch{return ''}
 }
 function thumbFor(link){
   const m=String(link).match(/(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([\w-]+)/);
@@ -55,14 +64,19 @@ function requireAuth(next){
 /* ===== Auth ===== */
 async function refreshAuth(){
   const {data}=await sb.auth.getUser();
-  state.user=data.user||null;state.profile=null;
+  state.user=data.user||null;state.profile=null;state.profileError='';
   if(state.user){
-    const {data:p}=await sb.from('profiles').select('*').eq('id',state.user.id).maybeSingle();
+    const {data:p,error:pe}=await sb.from('profiles').select('*').eq('id',state.user.id).maybeSingle();
+    if(pe)state.profileError='Profile could not be loaded: '+pe.message;
     state.profile=p||null;
-    if(!state.profile){ // Google OAuth first login: create profile
-      const name=state.user.user_metadata?.full_name||state.user.email?.split('@')[0]||'Creator';
-      const {data:np}=await sb.from('profiles').insert({id:state.user.id,name,role:'Creator'}).select().single();
-      state.profile=np||{id:state.user.id,name,role:'Creator'};
+    if(!state.profile&&!pe){ // first login after email verification / Google OAuth: create from preserved metadata
+      const md=state.user.user_metadata||{};
+      let intended='';try{intended=localStorage.getItem('wach_intended_role')||''}catch{}
+      const role=['Creator','Client'].includes(md.role)?md.role:(['Creator','Client'].includes(intended)?intended:'Creator');
+      const name=md.name||md.full_name||state.user.email?.split('@')[0]||'Creator';
+      const {data:np,error:ie}=await sb.from('profiles').insert({id:state.user.id,name,role,city:md.city||''}).select().single();
+      if(ie||!np){state.profile=null;state.profileError='Profile setup failed'+(ie?': '+ie.message:'')+'. Please sign out and try again, or contact support via Give Feedback.';}
+      else{state.profile=np;try{localStorage.removeItem('wach_intended_role')}catch{}}
     }
   }
   renderAuth();
@@ -70,6 +84,7 @@ async function refreshAuth(){
 function renderAuth(){
   const chip=$('userChip'),btn=$('signinBtn'),out=$('logoutBtn'),mOut=$('mobileLogoutBtn');
   if(state.user&&state.profile){chip.textContent=state.profile.name+' · '+state.profile.role;btn.hidden=true;out.hidden=false;if(mOut)mOut.hidden=false;}
+  else if(state.user){chip.textContent=state.profileError||'Profile setup incomplete';btn.hidden=true;out.hidden=false;if(mOut)mOut.hidden=false;}
   else{chip.textContent='';btn.hidden=false;out.hidden=true;if(mOut)mOut.hidden=true;}
 }
 async function signIn(){
@@ -83,21 +98,49 @@ async function register(){
   const name=$('rg-name').value.trim(),email=$('rg-email').value.trim(),
         city=$('rg-city').value.trim(),pass=$('rg-pass').value,msg=$('rg-msg');
   if(!name||!email.includes('@')||pass.length<8){msg.textContent='Name, valid email and 8+ character password required.';return}
-  const {data,error}=await sb.auth.signUp({email,password:pass});
+  const {data,error}=await sb.auth.signUp({email,password:pass,options:{data:{name,role:state.role,city},emailRedirectTo:location.origin+location.pathname}});
   if(error){msg.textContent=error.message;return}
   if(data.user&&data.session){
     const {error:pe}=await sb.from('profiles').insert({id:data.user.id,name,role:state.role,city});
     if(pe){msg.textContent='Account created but profile failed: '+pe.message;return}
     await refreshAuth();show('home');
-  }else msg.textContent='Account created. Check your email to confirm, then sign in.';
+  }else msg.textContent='Account created as '+state.role+'. Check your email to confirm — your name and role are preserved — then sign in.';
 }
-async function google(){await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}})}
+async function google(){try{localStorage.setItem('wach_intended_role',state.role)}catch{}await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}})}
 async function logout(){await sb.auth.signOut();state.user=null;state.profile=null;renderAuth();show('home')}
-async function forgot(){
-  const email=$('si-email').value.trim();
-  if(!email.includes('@')){$('si-msg').textContent='Enter your email first.';return}
-  const {error}=await sb.auth.resetPasswordForEmail(email);
-  $('si-msg').textContent=error?error.message:'Password reset email sent.';
+function openRecovery(){
+  const email=$('si-email').value.trim();if(email)$('rc-email').value=email;
+  show('recovery');
+}
+async function sendRecovery(){
+  const email=$('rc-email').value.trim(),msg=$('rc-msg');
+  if(!email.includes('@')){msg.textContent='Enter your account email.';return}
+  $('rcSendBtn').disabled=true;
+  const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});
+  $('rcSendBtn').disabled=false;
+  msg.textContent=error?error.message:'Password reset email sent. Open the link in that email to set a new password.';
+}
+async function updatePassword(){
+  const pass=$('rc-pass').value,pass2=$('rc-pass2').value,msg=$('rc-msg');
+  if(pass.length<8){msg.textContent='New password must be at least 8 characters.';return}
+  if(pass!==pass2){msg.textContent='Passwords do not match.';return}
+  const {data}=await sb.auth.getSession();
+  if(!data.session){msg.textContent='Recovery link is invalid or expired. Request a new reset email above.';return}
+  $('rcUpdateBtn').disabled=true;
+  const {error}=await sb.auth.updateUser({password:pass});
+  $('rcUpdateBtn').disabled=false;
+  if(error){msg.textContent='Password update failed: '+error.message;return}
+  $('rc-pass').value='';$('rc-pass2').value='';
+  history.replaceState(null,'',location.pathname);
+  await sb.auth.signOut();state.user=null;state.profile=null;renderAuth();
+  show('signin');$('si-msg').textContent='Password updated ✓ Sign in with your new password.';
+}
+function checkRecoveryHash(){
+  const h=new URLSearchParams(location.hash.replace(/^#/,''));const q=new URLSearchParams(location.search);
+  const err=h.get('error_description')||q.get('error_description');
+  if(h.get('type')==='recovery'||q.get('type')==='recovery'){show('recovery');$('rc-msg').textContent='Set your new password below.';return true}
+  if(err){show('recovery');$('rc-msg').textContent='Recovery link problem: '+err+'. Request a new reset email.';return true}
+  return false;
 }
 
 /* ===== Works ===== */
@@ -116,7 +159,7 @@ function filteredWorks(){
     (!state.query||(w.title+' '+w.creator_name+' '+w.category).toLowerCase().includes(state.query)));
 }
 function cardHtml(w){
-  const thumb=esc(w.thumb||thumbFor(w.link||''));
+  const thumb=esc(safeThumbUrl(w.thumb)||safeThumbUrl(thumbFor(w.link||'')));
   return `<button class="card" data-work="${esc(w.id)}">
     <div class="thumb" ${thumb?`style="background-image:url('${thumb}')`:''}></div>
     <div class="info"><div class="tag">${esc(w.category)}</div><h3>${esc(w.title)}</h3>
@@ -155,7 +198,7 @@ async function publish(){
   if(!title||!cat){$('pub-msg').textContent='Title and category are required.';return}
   $('pubBtn').disabled=true;
   const {error}=await sb.from('works').insert({creator_id:state.user.id,creator_name:state.profile.name,
-    title,category:cat,link,thumb:thumbFor(link),contribution:$('pub-contrib').value.trim(),
+    title,category:cat,link,thumb:safeThumbUrl(thumbFor(link)),contribution:$('pub-contrib').value.trim(),
     credits:$('pub-credits').value.trim(),about:$('pub-about').value.trim()});
   $('pubBtn').disabled=false;
   if(error){$('pub-msg').textContent='Publish failed: '+error.message;return} // no temp item, no false success
@@ -224,7 +267,7 @@ function openDiscuss(creatorId,creatorName){
     const {data:dup,error:dupErr}=await sb.from('enquiries').select('id')
       .eq('client_id',state.user.id).eq('creator_id',creatorId).eq('need',need).limit(1);
     if(dupErr){enquiryInFlight=false;$('dqBtn').disabled=false;$('dq-status').textContent='Enquiry failed: '+dupErr.message;return}
-    if(dup&&dup.length){enquiryInFlight=false;$('dq-status').textContent='This enquiry was already sent to this creator.';return}
+    if(dup&&dup.length){enquiryInFlight=false;$('dqBtn').disabled=false;$('dq-status').textContent='This enquiry was already sent to this creator.';return}
     const {error}=await sb.from('enquiries').insert({client_id:state.user.id,creator_id:creatorId,
       client_name:state.profile.name,creator_name:creatorName,need,budget:$('dq-budget').value,
       timeline:$('dq-time').value,message:$('dq-msg').value.trim()});
@@ -311,11 +354,11 @@ function init(){
     document.querySelectorAll('.role').forEach(r=>r.classList.toggle('active',r.dataset.role===state.role));
   });
   $('siBtn').onclick=signIn;$('rgBtn').onclick=register;$('googleBtn').onclick=google;
-  $('forgotBtn').onclick=forgot;$('logoutBtn').onclick=logout;const mOut=$('mobileLogoutBtn');if(mOut)mOut.onclick=logout;const fb=$('fbBtn');if(fb)fb.onclick=sendFeedback;$('pubBtn').onclick=publish;$('stBtn').onclick=saveSettings;
+  $('forgotBtn').onclick=openRecovery;$('rcSendBtn').onclick=sendRecovery;$('rcUpdateBtn').onclick=updatePassword;$('logoutBtn').onclick=logout;const mOut=$('mobileLogoutBtn');if(mOut)mOut.onclick=logout;const fb=$('fbBtn');if(fb)fb.onclick=sendFeedback;$('pubBtn').onclick=publish;$('stBtn').onclick=saveSettings;
   const mine=()=>{if(requireAuth())openProfile(state.user.id)};
   $('myProfileBtn').onclick=mine;$('mobileProfileBtn').onclick=mine;
   bindNav();
-  sb.auth.onAuthStateChange(()=>refreshAuth());
-  refreshAuth().then(async()=>{await loadCreators();await loadWorks();});
+  sb.auth.onAuthStateChange((event)=>{if(event==='PASSWORD_RECOVERY'){show('recovery');$('rc-msg').textContent='Set your new password below.'}refreshAuth()});
+  checkRecoveryHash();refreshAuth().then(async()=>{await loadCreators();await loadWorks();});
 }
 document.addEventListener('DOMContentLoaded',init);
