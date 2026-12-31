@@ -107,7 +107,28 @@ async function register(){
   }else msg.textContent='Account created as '+state.role+'. Check your email to confirm — your name and role are preserved — then sign in.';
 }
 async function google(){try{localStorage.setItem('wach_intended_role',state.role)}catch{}await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}})}
-async function logout(){await sb.auth.signOut();state.user=null;state.profile=null;renderAuth();show('home')}
+function clearLocalAuth(){state.user=null;state.profile=null;state.profileError='';try{localStorage.removeItem('wach_intended_role')}catch{}renderAuth()}
+async function attemptSignOut(){
+  try{const {error}=await sb.auth.signOut();return error||null}
+  catch(e){return e instanceof Error?e:new Error(String(e))}
+}
+async function logout(){
+  const out=$('logoutBtn'),mOut=$('mobileLogoutBtn');
+  if(out)out.disabled=true;if(mOut)mOut.disabled=true;
+  const error=await attemptSignOut();
+  clearLocalAuth(); // always clear local state/UI, even if server sign-out failed
+  if(out)out.disabled=false;if(mOut)mOut.disabled=false;
+  show('signin');
+  const msg=$('si-msg');let retry=$('logoutRetryBtn');
+  if(error){
+    msg.textContent='Signed out on this device, but server sign-out failed: '+error.message+' Your session may still be active — please retry.';
+    if(!retry){retry=document.createElement('button');retry.id='logoutRetryBtn';retry.type='button';retry.textContent='Retry sign-out';retry.onclick=logout;msg.after(retry)}
+    retry.hidden=false;
+  }else{
+    msg.textContent='Signed out ✓';
+    if(retry)retry.hidden=true;
+  }
+}
 function openRecovery(){
   const email=$('si-email').value.trim();if(email)$('rc-email').value=email;
   show('recovery');
@@ -132,8 +153,8 @@ async function updatePassword(){
   if(error){msg.textContent='Password update failed: '+error.message;return}
   $('rc-pass').value='';$('rc-pass2').value='';
   history.replaceState(null,'',location.pathname);
-  await sb.auth.signOut();state.user=null;state.profile=null;renderAuth();
-  show('signin');$('si-msg').textContent='Password updated ✓ Sign in with your new password.';
+  const signOutError=await attemptSignOut();clearLocalAuth();
+  show('signin');$('si-msg').textContent='Password updated ✓ Sign in with your new password.'+(signOutError?' Note: server sign-out failed ('+signOutError.message+'); please sign out again after signing in.':'');
 }
 function checkRecoveryHash(){
   const h=new URLSearchParams(location.hash.replace(/^#/,''));const q=new URLSearchParams(location.search);
@@ -358,7 +379,8 @@ function init(){
   const mine=()=>{if(requireAuth())openProfile(state.user.id)};
   $('myProfileBtn').onclick=mine;$('mobileProfileBtn').onclick=mine;
   bindNav();
-  sb.auth.onAuthStateChange((event)=>{if(event==='PASSWORD_RECOVERY'){show('recovery');$('rc-msg').textContent='Set your new password below.'}refreshAuth()});
+  // Never await Supabase calls inside onAuthStateChange (auth lock deadlock risk): defer all work.
+  sb.auth.onAuthStateChange((event)=>{setTimeout(()=>{if(event==='PASSWORD_RECOVERY'){show('recovery');$('rc-msg').textContent='Set your new password below.'}refreshAuth()},0)});
   checkRecoveryHash();refreshAuth().then(async()=>{await loadCreators();await loadWorks();});
 }
 document.addEventListener('DOMContentLoaded',init);
