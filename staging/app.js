@@ -403,11 +403,17 @@ async function openProfile(creatorId){
     const {data,error}=await sb.from('public_profiles').select('*').eq('id',creatorId).maybeSingle();
     if(error)throw error;
     p=data;
+    // Own profile: public_profiles is Creator-only, so a signed-in Client is absent there.
+    // The signed-in profile row is authoritative for own role/city (same record Settings edits).
+    if(state.user&&state.user.id===creatorId&&state.profile)p={...state.profile};
     if(p){
       const {data:ws,error:we}=await sb.from('public_works').select('*').eq('creator_id',p.id).order('created_at',{ascending:false});
       if(we)worksError=we.message;else mine=ws||[];
     }
-  }catch(e){alert('Could not load this profile: '+errText(e));return}
+  }catch(e){
+    if(state.user&&state.user.id===creatorId&&state.profile){p={...state.profile};worksError=errText(e);}
+    else{alert('Could not load this profile: '+errText(e));return}
+  }
   if(!p){alert('Profile not found');return}
   if(worksError)mine=state.works.filter(w=>w.creator_id===p.id); // cached fallback, flagged below
   else{ // replace this creator's cached works with the fresh set (drops deleted, adds new)
@@ -415,7 +421,9 @@ async function openProfile(creatorId){
       .sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')));
   }
   const ci=state.creators.findIndex(c=>c.id===p.id);
-  if(ci>=0)state.creators[ci]=p;else if(p.role==='Creator')state.creators.unshift(p);
+  if(ci>=0&&p.role==='Creator')state.creators[ci]=p;
+  else if(ci>=0)state.creators.splice(ci,1); // Clients never appear in the public creator list
+  else if(p.role==='Creator')state.creators.unshift(p);
   syncCreatorNames(); // fresh name propagates to every cached card for this creator
   mine=mine.map(w=>({...w,creator_name:p.name}));
   const own=state.user&&state.user.id===p.id,client=p.role==='Client';
