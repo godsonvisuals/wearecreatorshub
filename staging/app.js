@@ -107,7 +107,7 @@ async function register(){
   }else msg.textContent='Account created as '+state.role+'. Check your email to confirm — your name and role are preserved — then sign in.';
 }
 async function google(){try{localStorage.setItem('wach_intended_role',state.role)}catch{}await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}})}
-function clearLocalAuth(){state.user=null;state.profile=null;state.profileError='';try{localStorage.removeItem('wach_intended_role')}catch{}renderAuth()}
+function clearLocalAuth(){state.user=null;state.profile=null;state.profileError='';try{localStorage.removeItem('wach_intended_role');Object.keys(localStorage).filter(k=>/^sb-.*-auth-token/.test(k)).forEach(k=>localStorage.removeItem(k))}catch{}renderAuth()}
 async function attemptSignOut(){
   try{const {error}=await sb.auth.signOut();return error||null}
   catch(e){return e instanceof Error?e:new Error(String(e))}
@@ -166,12 +166,12 @@ function checkRecoveryHash(){
 
 /* ===== Works ===== */
 async function loadWorks(){
-  const {data,error}=await sb.from('works').select('*').order('created_at',{ascending:false});
+  const {data,error}=await sb.from('public_works').select('*').order('created_at',{ascending:false});
   if(error){$('feedMsg').textContent='Could not load work: '+error.message;return}
   state.works=data||[];renderFeed();
 }
 async function loadCreators(){
-  const {data}=await sb.from('profiles').select('*').eq('role','Creator').order('created_at',{ascending:false});
+  const {data}=await sb.from('public_profiles').select('*').eq('role','Creator').order('created_at',{ascending:false});
   state.creators=data||[];
 }
 function filteredWorks(){
@@ -241,7 +241,7 @@ async function editWork(w){
 /* ===== Profile (creator_id only) ===== */
 async function openProfile(creatorId){
   let p=state.creators.find(c=>c.id===creatorId);
-  if(!p){const {data}=await sb.from('profiles').select('*').eq('id',creatorId).maybeSingle();p=data;}
+  if(!p){const {data}=await sb.from('public_profiles').select('*').eq('id',creatorId).maybeSingle();p=data;}
   if(!p){alert('Profile not found');return}
   const mine=state.works.filter(w=>w.creator_id===p.id);
   const own=state.user&&state.user.id===p.id,client=p.role==='Client';
