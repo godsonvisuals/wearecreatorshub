@@ -107,7 +107,7 @@ async function register(){
   }else msg.textContent='Account created as '+state.role+'. Check your email to confirm — your name and role are preserved — then sign in.';
 }
 async function google(){try{localStorage.setItem('wach_intended_role',state.role)}catch{}await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}})}
-function clearLocalAuth(){state.user=null;state.profile=null;state.profileError='';try{localStorage.removeItem('wach_intended_role');Object.keys(localStorage).filter(k=>/^sb-.*-auth-token/.test(k)).forEach(k=>localStorage.removeItem(k))}catch{}renderAuth()}
+function clearLocalAuth(){state.user=null;state.profile=null;state.profileError='';try{localStorage.removeItem('wach_intended_role');Object.keys(localStorage).filter(k=>/^sb-xeipjbfdqdfwfnjoueur-auth-token/.test(k)).forEach(k=>localStorage.removeItem(k))}catch{}renderAuth()}
 async function attemptSignOut(){
   try{const {error}=await sb.auth.signOut();return error||null}
   catch(e){return e instanceof Error?e:new Error(String(e))}
