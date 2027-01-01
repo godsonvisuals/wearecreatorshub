@@ -172,6 +172,34 @@ async function resumePendingDiscuss(){
  return true;
 }
 const errText=e=>(e&&e.message)?e.message:'Network error — please check your connection and try again.';
+/* Phase 3A QC: account isolation. Every private async flow captures the
+   authenticated client ID + session generation up front; if the account or
+   session changes while a request is in flight, the stale response is
+   discarded and never rendered or applied to the new account. */
+let authGeneration=0,lastAuthUid='',lastAuthRole='';
+const savedOpsInFlight=new Set(); // 'uid:creatorId' duplicate-operation guard
+function captureAuthContext(requireClient){
+  if(!state.user||!state.profile)return null;
+  if(requireClient&&!isClient())return null;
+  return {uid:state.user.id,role:state.profile.role,gen:authGeneration,
+    name:state.profile.name,company:state.profile.company||''};
+}
+function isCurrentAuthContext(ctx){
+  return !!ctx&&!!state.user&&state.user.id===ctx.uid&&authGeneration===ctx.gen
+    &&!!state.profile&&state.profile.role===ctx.role;
+}
+function clearPrivateClientDom(){ // dashboard + shortlist never survive logout/switch
+  for(const id of ['dashboardBox','savedBox']){const el=$(id);if(el)el.innerHTML='';}
+  state.saved=new Map();state.savedFor=null;state.savedError='';
+}
+function invalidateAuthContext(){authGeneration++;clearPrivateClientDom();}
+function noteAuthIdentity(){ // bump only on real identity change (not same-account refresh)
+  const uid=state.user?state.user.id:'';
+  const role=state.profile?state.profile.role:'';
+  if(uid!==lastAuthUid){lastAuthUid=uid;lastAuthRole=role;invalidateAuthContext();return;}
+  if(role&&lastAuthRole&&role!==lastAuthRole){lastAuthRole=role;invalidateAuthContext();return;}
+  if(role)lastAuthRole=role;
+}
 function syncCreatorNames(){ // keep work cards in step with the freshest known profile names
   const names=new Map(state.creators.map(c=>[c.id,c.name]));
   if(state.profile)names.set(state.profile.id,state.profile.name);
@@ -246,6 +274,7 @@ async function refreshAuthOnce(){
     const {data,error}=await sb.auth.getUser();
     if(error&&!/session missing/i.test(error.message||''))throw error; // no session is normal for visitors
     state.user=(data&&data.user)||null;state.profile=null;state.profileError='';
+    noteAuthIdentity(); // account switch/logout invalidates in-flight private requests
     if(state.user){
       const {data:p,error:pe}=await sb.from('profiles').select('*').eq('id',state.user.id).maybeSingle();
       if(pe)state.profileError='Profile could not be loaded: '+pe.message;
@@ -268,6 +297,7 @@ async function refreshAuthOnce(){
         if(ie||!np){state.profile=null;state.profileError='Profile setup failed'+(ie?': '+ie.message:'')+'. Please sign out and try again, or contact support via Give Feedback.';}
         else{state.profile=np;try{localStorage.removeItem('wach_intended_role')}catch{}}
       }
+      noteAuthIdentity(); // role resolved/changed: new generation for private flows
       if(state.profile)syncCreatorNames();
     }
   }catch(e){
@@ -287,8 +317,8 @@ function renderAuth(){
   for(const id of ['dashboardBtn','savedBtn','mobileDashboardBtn']){const el=$(id);if(el)el.hidden=!isClient();}
   const eb=$('earningsBtn');if(eb)eb.hidden=isClient(); // earnings are a creator view
   const mp=$('mobilePublishBtn');if(mp)mp.hidden=isClient();
-  if(isClient()&&state.savedFor!==state.user.id)loadSaved(); // private shortlist, own account only
-  if(!isClient()){state.saved=new Map();state.savedFor=null;state.savedError='';} // never leak across accounts
+  if(isClient()&&state.savedFor!==state.user.id){clearPrivateClientDom();loadSaved();} // own shortlist only
+  if(!isClient())clearPrivateClientDom(); // never leak across accounts
   const sv=$('view-settings');if(sv&&!sv.hidden)fillSettings();
 }
 async function signIn(){
@@ -360,11 +390,12 @@ function clearDrafts(){ // private drafts never survive logout; public works/cre
   const search=$('search');if(search)search.value='';
   document.querySelectorAll('#catChips .chip').forEach(ch=>ch.classList.toggle('active',ch.dataset.cat==='All Work'));
   const enq=$('enquiryList');if(enq)enq.innerHTML='';
+  clearPrivateClientDom(); // dashboard/shortlist DOM cleared on logout
   sentEnquiryKeys.clear(); // repeat-enquiry timestamps never survive logout
   enquiryInFlight=false;publishInFlight=false;isRecoverySession=false;
   renderFeed();
 }
-function clearLocalAuth(){setPendingDiscuss(null);state.user=null;state.profile=null;state.profileError='';clearDrafts();try{localStorage.removeItem('wach_intended_role');Object.keys(localStorage).filter(k=>/^sb-xeipjbfdqdfwfnjoueur-auth-token/.test(k)).forEach(k=>localStorage.removeItem(k))}catch{}renderAuth()}
+function clearLocalAuth(){invalidateAuthContext();lastAuthUid='';lastAuthRole='';setPendingDiscuss(null);state.user=null;state.profile=null;state.profileError='';clearDrafts();try{localStorage.removeItem('wach_intended_role');Object.keys(localStorage).filter(k=>/^sb-xeipjbfdqdfwfnjoueur-auth-token/.test(k)).forEach(k=>localStorage.removeItem(k))}catch{}renderAuth()}
 async function attemptSignOut(){
   try{const {error}=await sb.auth.signOut();return error||null}
   catch(e){return e instanceof Error?e:new Error(String(e))}
@@ -372,6 +403,7 @@ async function attemptSignOut(){
 async function logout(){
   const out=$('logoutBtn'),mOut=$('mobileLogoutBtn');
   if(out)out.disabled=true;if(mOut)mOut.disabled=true;
+  invalidateAuthContext(); // private DOM gone before the sign-out round-trip
   const error=await attemptSignOut();
   clearLocalAuth(); // always clear local state/UI, even if server sign-out failed
   if(out)out.disabled=false;if(mOut)mOut.disabled=false;
@@ -805,19 +837,21 @@ function renderCreators(){
    saved_creators is owner-only at RLS level; removed_at gives safe
    remove/restore. Pre-migration the table is absent: every path fails
    soft with a clear message and nothing else breaks. */
-async function loadSaved(){
-  if(!isClient())return;
-  const uid=state.user.id;
+async function loadSaved(ctx){
+  ctx=ctx||captureAuthContext(true);
+  if(!ctx||!isCurrentAuthContext(ctx))return false;
   try{
     const {data,error}=await sb.from('saved_creators').select('creator_id,created_at,removed_at')
-      .eq('client_id',uid).order('created_at',{ascending:false});
+      .eq('client_id',ctx.uid).order('created_at',{ascending:false});
     if(error)throw error;
-    if(!state.user||state.user.id!==uid)return; // account switched mid-load
-    state.saved=new Map((data||[]).map(r=>[r.creator_id,r]));state.savedFor=uid;state.savedError='';
+    if(!isCurrentAuthContext(ctx))return false; // stale: another account is active
+    state.saved=new Map((data||[]).map(r=>[r.creator_id,r]));state.savedFor=ctx.uid;state.savedError='';
+    return true;
   }catch(e){
-    if(!state.user||state.user.id!==uid)return;
-    state.saved=new Map();state.savedFor=uid;
+    if(!isCurrentAuthContext(ctx))return false;
+    state.saved=new Map();state.savedFor=ctx.uid;
     state.savedError='Saved creators could not be loaded: '+errText(e);
+    return false;
   }
 }
 const isSaved=id=>{const r=state.saved.get(id);return !!(r&&!r.removed_at);};
@@ -829,49 +863,61 @@ function bindSaveBtns(root,after){
   (root||document).querySelectorAll('[data-save]').forEach(el=>el.onclick=async()=>{
     const id=el.dataset.save;el.disabled=true;
     const ok=await toggleSaved(id);
+    if(!document.contains(el))return; // DOM was cleared by logout/switch mid-flight
     if(ok&&after)after();else if(ok){el.textContent=isSaved(id)?'★ Saved':'☆ Save Creator';el.disabled=false;}
     else el.disabled=false;
   });
 }
 async function toggleSaved(creatorId){
-  if(!isClient()){alert('Only Client accounts can save creators to a private shortlist.');return false;}
-  if(state.user.id===creatorId)return false;
+  const ctx=captureAuthContext(true);
+  if(!ctx){alert('Only Client accounts can save creators to a private shortlist.');return false;}
+  if(ctx.uid===creatorId)return false;
+  const opKey=ctx.uid+':'+creatorId;
+  if(savedOpsInFlight.has(opKey))return false; // concurrent duplicate operation
+  savedOpsInFlight.add(opKey);
   try{
     if(isSaved(creatorId)){
       const {data:rows,error}=await sb.from('saved_creators')
         .update({removed_at:new Date().toISOString()})
-        .eq('client_id',state.user.id).eq('creator_id',creatorId).select('creator_id,removed_at');
+        .eq('client_id',ctx.uid).eq('creator_id',creatorId).select('creator_id,removed_at');
       if(error)throw error;
+      if(!isCurrentAuthContext(ctx))return false; // stale response: do not touch new account
       if(!rows||!rows.length)throw new Error('This saved creator was not updated. Please refresh.');
       state.saved.set(creatorId,{...(state.saved.get(creatorId)||{creator_id:creatorId}),removed_at:rows[0].removed_at});
     }else{ // insert, or restore a previously removed row (deduplicated by PK)
       const {data:rows,error}=await sb.from('saved_creators')
-        .upsert({client_id:state.user.id,creator_id:creatorId,removed_at:null},
+        .upsert({client_id:ctx.uid,creator_id:creatorId,removed_at:null},
           {onConflict:'client_id,creator_id'})
         .select('creator_id,created_at,removed_at');
       if(error)throw error;
+      if(!isCurrentAuthContext(ctx))return false;
       if(!rows||!rows.length)throw new Error('This creator was not saved. Please try again.');
       state.saved.set(creatorId,rows[0]);
     }
-    state.savedFor=state.user.id;state.savedError='';return true;
-  }catch(e){alert('Saved creators: '+errText(e));return false;}
+    state.savedFor=ctx.uid;state.savedError='';return true;
+  }catch(e){
+    if(!isCurrentAuthContext(ctx))return false; // no stale error alerts either
+    alert('Saved creators: '+errText(e));return false;
+  }finally{savedOpsInFlight.delete(opKey);}
 }
 function enquiryNextAction(e){
   if(e.quotation)return 'Review the quotation in Project Enquiries';
   if(e.reply)return 'Read the creator reply in Project Enquiries';
   return 'Awaiting creator reply';
 }
-async function fetchDashboardData(){
+async function fetchDashboardData(ctx){
   const [enq]=await Promise.all([
-    sb.from('enquiries').select('*').eq('client_id',state.user.id)
+    sb.from('enquiries').select('*').eq('client_id',ctx.uid)
       .order('created_at',{ascending:false}),
-    loadSaved(),loadCreators()]);
+    loadSaved(ctx),loadCreators()]);
+  if(!isCurrentAuthContext(ctx))return null; // stale: discard previous-account data
   if(enq.error)throw enq.error;
   const enquiries=(enq.data||[]).slice().sort((a,b)=>
     String(b.updated_at||b.created_at||'').localeCompare(String(a.updated_at||a.created_at||'')));
   return enquiries;
 }
 function savedCreatorRows(){
+  if(!isClient()||state.savedFor!==state.user.id)return {active:[],removed:[]};
   const byId=new Map(state.creators.map(c=>[c.id,c]));
   const active=[],removed=[];
   for(const r of state.saved.values()){
@@ -908,30 +954,35 @@ function bindSavedList(box,after){
   box.querySelectorAll('[data-retry-saved]').forEach(el=>el.onclick=after);
 }
 async function loadSavedView(){
-  const box=$('savedBox');if(!box||!isClient())return;
+  const ctx=captureAuthContext(true);
+  const box=$('savedBox');if(!box||!ctx)return;
   box.innerHTML='<p class="muted">Loading your saved creators…</p>';
-  await Promise.all([loadSaved(),loadCreators()]);
+  await Promise.all([loadSaved(ctx),loadCreators()]);
+  if(!isCurrentAuthContext(ctx))return; // never render previous account's shortlist
   if($('view-saved').hidden)return;
   box.innerHTML=savedListHtml();bindSavedList(box,loadSavedView);
 }
 async function loadDashboard(){
-  const box=$('dashboardBox');if(!box||!isClient())return;
+  const ctx=captureAuthContext(true);
+  const box=$('dashboardBox');if(!box||!ctx)return;
   box.innerHTML='<p class="muted">Loading your workspace…</p>';
   let enquiries;
-  try{enquiries=await fetchDashboardData();}
+  try{enquiries=await fetchDashboardData(ctx);}
   catch(e){
+    if(!isCurrentAuthContext(ctx))return;
     if($('view-dashboard').hidden)return;
     box.innerHTML='<p class="muted">Your dashboard could not be loaded: '+esc(errText(e))
       +' This is a loading problem, not an empty dashboard.</p>'
       +'<button class="btn ghost" id="dashRetry">Try Again</button>';
     $('dashRetry').onclick=loadDashboard;return;
   }
+  if(!enquiries||!isCurrentAuthContext(ctx))return; // stale response discarded
   if($('view-dashboard').hidden)return;
   const awaiting=enquiries.filter(e=>!e.reply&&!e.quotation).length;
   const quoted=enquiries.filter(e=>e.quotation).length;
   const {active}=savedCreatorRows();
   const metric=(n,label)=>'<div><b>'+n+'</b><span>'+label+'</span></div>';
-  box.innerHTML='<p class="muted">Welcome, '+esc(state.profile.company||state.profile.name)
+  box.innerHTML='<p class="muted">Welcome, '+esc(ctx.company||ctx.name)
     +'. Your projects, shortlist and next actions in one place.</p>'
     +'<div class="rate">'
     +metric(enquiries.length,'Open discussions')
@@ -995,13 +1046,15 @@ function openDiscuss(creatorId,creatorName){
 }
 async function loadEnquiries(){
   const box=$('enquiryList');
-  if(!state.user){box.innerHTML='<p class="muted">Sign in to see your enquiries.</p>';return}
+  const ctx=captureAuthContext(false);
+  if(!ctx){box.innerHTML='<p class="muted">Sign in to see your enquiries.</p>';return}
   let data;
   try{
     const r=await sb.from('enquiries').select('*').order('created_at',{ascending:false});
+    if(!isCurrentAuthContext(ctx))return; // stale: account changed mid-load
     if(r.error)throw r.error;
     data=r.data||[];
-  }catch(e){box.innerHTML='<p class="muted">Could not load enquiries: '+esc(errText(e))+'</p>';return}
+  }catch(e){if(isCurrentAuthContext(ctx))box.innerHTML='<p class="muted">Could not load enquiries: '+esc(errText(e))+'</p>';return}
   box.innerHTML=data.length?data.map(e=>`<div class="msg"><b>${esc(e.client_name)} → ${esc(e.creator_name)}</b>
     <p>${esc(e.need)} · ${esc(e.budget)} · ${esc(e.timeline)}</p><p class="muted">${esc(e.message||'')}</p>
     ${e.reply?'<p>Reply: '+esc(e.reply)+'</p>':''}${e.quotation?'<p>Quotation: '+esc(e.quotation)+'</p>':''}
