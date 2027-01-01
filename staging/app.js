@@ -811,7 +811,20 @@ async function saveSettings(){
 const BD_FIELDS={hero:['bd-hero-title','bd-hero-sub'],about:['bd-about-text'],
  services:['bd-services-text'],experience:['bd-experience-text'],credits:['bd-credits-text'],
  testimonials:['bd-testimonials-text'],resume:['bd-resume-url'],social:['bd-social-text']};
+let builderUnsavedSnapshot=null; // exact form state, so Preview → Back never loses unsaved edits
+let builderReturnFromPreview=false;
+function snapshotBuilderForm(){
+  builderUnsavedSnapshot=[...document.querySelectorAll('#view-builder input,#view-builder textarea')]
+    .map(el=>[el.id,el.type==='checkbox'?el.checked:el.value]);
+}
+function restoreBuilderForm(){
+  if(!builderUnsavedSnapshot)return false;
+  builderUnsavedSnapshot.forEach(([id,value])=>{const el=$(id);if(!el)return;
+    if(el.type==='checkbox')el.checked=!!value;else el.value=value;});
+  return true;
+}
 function clearBuilderFields(){
+  builderUnsavedSnapshot=null;builderReturnFromPreview=false;
   document.querySelectorAll('#view-builder input,#view-builder textarea').forEach(el=>{
     if(el.type==='checkbox')el.checked=false;else el.value='';});
   ['bd-status','bd-msg'].forEach(id=>{const el=$(id);if(el)el.textContent='';});
@@ -838,7 +851,12 @@ function fillBuilder(){
   const unpublished=draft&&JSON.stringify(pfConfig(draft))!==JSON.stringify(pfConfig(pub));
   status.textContent=pub?('Published website is live'+(state.profile.portfolio_published_at?' (last published '+new Date(state.profile.portfolio_published_at).toLocaleString()+')':'')+'.'+(unpublished?' You have unpublished draft changes.':''))
     :'Not published yet — visitors see your standard portfolio until you publish.';
-  $('bd-msg').textContent='';
+  // fillBuilder() reloads the saved draft; restore any unsaved form state on
+  // top of it (Preview → Back to Builder must keep the creator's edits).
+  const restored=restoreBuilderForm();
+  $('bd-msg').textContent=restored&&builderReturnFromPreview
+    ?'Unsaved changes restored — Save Draft or Publish when ready.':'';
+  builderReturnFromPreview=false;
 }
 function builderConfig(){ // read + validate form; returns config or null with message set
   const cfg=pfDefaultConfig();
@@ -881,6 +899,7 @@ async function saveBuilder(publish){
     const saved=publish?rows[0].portfolio_published:rows[0].portfolio_draft;
     if(JSON.stringify(pfConfig(saved))!==JSON.stringify(cfg)){
       $('bd-msg').textContent='Saved, but verification did not match — please reopen the Builder and check.';return;}
+    builderUnsavedSnapshot=null;builderReturnFromPreview=false; // saved state is now the form state
     await refreshAuth();fillBuilder();
     $('bd-msg').textContent=publish?'Website published ✦ Visitors now see this version.':'Draft saved ✓ Only you can see it until you publish.';
   }catch(e){$('bd-msg').textContent='Save failed: '+errText(e);}
@@ -889,6 +908,9 @@ async function saveBuilder(publish){
 async function previewBuilder(){
   if(!isCreator())return;
   const cfg=builderConfig();if(!cfg)return;
+  snapshotBuilderForm(); // Back to Builder restores this exact unsaved form
+  builderReturnFromPreview=JSON.stringify(cfg)!==
+    JSON.stringify(pfConfig(state.profile.portfolio_draft||state.profile.portfolio_published));
   let mine=[],worksError='';
   try{const {data,error}=await sb.from('public_works').select('*').eq('creator_id',state.user.id)
     .order('created_at',{ascending:false});
@@ -955,6 +977,12 @@ function init(){
   const bdS=$('bdSaveBtn');if(bdS)bdS.onclick=()=>saveBuilder(false);
   const bdP=$('bdPublishBtn');if(bdP)bdP.onclick=()=>saveBuilder(true);
   const bdV=$('bdPreviewBtn');if(bdV)bdV.onclick=previewBuilder;
+  // Track unsaved edits continuously, so leaving and returning to the
+  // Builder (not only via Preview) never silently discards them.
+  document.querySelectorAll('#view-builder input,#view-builder textarea').forEach(el=>{
+    el.addEventListener('input',snapshotBuilderForm);
+    el.addEventListener('change',snapshotBuilderForm);
+  });
   $('siBtn').onclick=signIn;$('rgBtn').onclick=register;$('googleBtn').onclick=google;
   $('forgotBtn').onclick=openRecovery;$('rcSendBtn').onclick=sendRecovery;$('rcUpdateBtn').onclick=updatePassword;$('logoutBtn').onclick=logout;const mOut=$('mobileLogoutBtn');if(mOut)mOut.onclick=logout;const fb=$('fbBtn');if(fb)fb.onclick=sendFeedback;$('pubBtn').onclick=publish;$('stBtn').onclick=saveSettings;const stPass=$('stPassBtn');if(stPass)stPass.onclick=changePassword;
   const mine=()=>{if(requireAuth())openProfile(state.user.id)};
