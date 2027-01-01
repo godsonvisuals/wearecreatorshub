@@ -91,13 +91,22 @@
  <section id="view-settings" class="view" hidden>
   <h2>Settings</h2>
   <label>Display name<input id="st-name"></label>
+  <label>Company<input id="st-company"></label>
   <label>City<input id="st-city"></label>
+  <label>Phone<input id="st-phone" type="tel" autocomplete="tel"></label>
+  <label>About<textarea id="st-about" rows="4"></textarea></label>
   <label>Languages<input id="st-lang"></label>
   <label>Rate<input id="st-rate" placeholder="₹4,999+"></label>
   <label class="check"><input type="checkbox" id="st-available"> Available for work</label>
   <label class="check"><input type="checkbox" id="st-showcity"> Show my city</label>
   <label class="check"><input type="checkbox" id="st-showrates"> Show my rates</label>
   <button class="btn primary" id="stBtn">Save Settings</button><p id="st-msg" role="status"></p>
+  <h3>Change Password</h3>
+  <p class="muted">For signed-in accounts. Forgot it instead? Sign out and use Forgot password on Sign In.</p>
+  <label>Current password<input id="st-cur-pass" type="password" autocomplete="current-password"></label>
+  <label>New password (min 8)<input id="st-new-pass" type="password" autocomplete="new-password"></label>
+  <label>Confirm new password<input id="st-new-pass2" type="password" autocomplete="new-password"></label>
+  <button class="btn primary" id="stPassBtn">Change Password</button><p id="st-pass-msg" role="status"></p>
  </section>
  <section id="view-about" class="view" hidden><h2>About</h2><p>No entertainment. Only work. Show your work. Clients come to you.</p><p class="muted">Creators are the Kings. Discuss Project — never Hire Me. No follower counts, no rankings, no bidding. All creator features free.</p></section>
 

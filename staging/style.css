@@ -40,3 +40,5 @@ main{padding:16px 16px 92px;min-width:0}.hero h1{font-size:30px}
 .bottomnav button{background:none;border:0;color:#F3F1E7;font-weight:700;font-size:13px;padding:4px 6px;white-space:nowrap}}
 
 img,iframe{max-width:100%}.grid>*{min-width:0}.card{width:100%}.chips{max-width:100%;scrollbar-width:none}
+
+[hidden]{display:none!important}

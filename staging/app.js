@@ -176,7 +176,7 @@ async function google(){
   }catch(e){msg.textContent='Google sign-in failed: '+errText(e);if(btn)btn.disabled=false;}
 }
 function clearSettingsFields(){
-  ['st-name','st-city','st-lang','st-rate','st-cur-pass','st-new-pass','st-new-pass2'].forEach(id=>{const el=$(id);if(el)el.value=''});
+  ['st-name','st-company','st-city','st-phone','st-about','st-lang','st-rate','st-cur-pass','st-new-pass','st-new-pass2'].forEach(id=>{const el=$(id);if(el)el.value=''});
   ['st-available','st-showcity','st-showrates'].forEach(id=>{const el=$(id);if(el)el.checked=false});
   ['st-msg','st-pass-msg'].forEach(id=>{const el=$(id);if(el)el.textContent=''});
 }
@@ -522,33 +522,40 @@ function fillSettings(){
   }
   $('st-msg').textContent=''; // signed in: clear any stale 'Sign in first.'
   const p=state.profile;
-  // Client-only: hide creator fields (Rate/Available/Show rates); Creator unchanged.
-  const hideCreatorFields=p.role==='Client';
-  ['st-rate','st-available','st-showrates'].forEach(id=>{const el=$(id);const label=el&&el.closest('label');if(label)label.hidden=hideCreatorFields;});
-  $('st-name').value=p.name||'';$('st-city').value=p.city||'';$('st-lang').value=p.languages||'';
+  // Client Settings: Name, Company, City, Phone, About only.
+  // Creator Settings unchanged: Name, City, Languages, Rate, Available, Show city/rates.
+  // Use inline display too: label{display:block} in CSS overrides the hidden attribute.
+  const isClient=p.role==='Client';
+  const toggle=(ids,show)=>ids.forEach(id=>{const el=$(id);const label=el&&el.closest('label');if(label){label.hidden=!show;label.style.display=show?'':'none';}});
+  toggle(['st-company','st-phone','st-about'],isClient);
+  toggle(['st-lang','st-rate','st-available','st-showcity','st-showrates'],!isClient);
+  $('st-name').value=p.name||'';$('st-company').value=p.company||'';$('st-city').value=p.city||'';
+  $('st-phone').value=p.phone||'';$('st-about').value=p.about||'';$('st-lang').value=p.languages||'';
   $('st-rate').value=p.rate||'';$('st-available').checked=!!p.available;
   $('st-showcity').checked=p.show_city!==false;$('st-showrates').checked=p.show_rates!==false;
 }
 async function saveSettings(){
   if(!requireAuth())return;
   const client=state.profile&&state.profile.role==='Client';
-  const patch={name:$('st-name').value.trim(),city:$('st-city').value.trim(),languages:$('st-lang').value.trim(),
-    rate:client?(state.profile.rate||''):$('st-rate').value.trim(),
-    available:client?!!state.profile.available:$('st-available').checked,
-    show_city:$('st-showcity').checked,
-    show_rates:client?(state.profile.show_rates!==false):$('st-showrates').checked};
+  // Hidden fields preserve existing values; only visible role fields are edited.
+  const patch=client
+    ?{name:$('st-name').value.trim(),company:$('st-company').value.trim(),city:$('st-city').value.trim(),
+      phone:$('st-phone').value.trim(),about:$('st-about').value.trim()}
+    :{name:$('st-name').value.trim(),city:$('st-city').value.trim(),languages:$('st-lang').value.trim(),
+      rate:$('st-rate').value.trim(),available:$('st-available').checked,
+      show_city:$('st-showcity').checked,show_rates:$('st-showrates').checked};
   if(!patch.name){$('st-msg').textContent='Name required.';return}
   $('stBtn').disabled=true;$('st-msg').textContent='Saving…';
-  const fields=['name','city','languages','rate','available','show_city','show_rates'];
+  const fields=Object.keys(patch);
   const matches=row=>!!row&&fields.every(f=>(row[f]??'')===(patch[f]??'')||String(row[f]??'')===String(patch[f]??''));
   try{
     const {data:rows,error}=await sb.from('profiles').update(patch).eq('id',state.user.id)
-      .select('id,name,city,languages,rate,available,show_city,show_rates');
+      .select('id,'+fields.join(','));
     if(error){$('st-msg').textContent='Save failed: '+error.message;return}
     if(!rows||!rows.length){$('st-msg').textContent='Save failed: no profile row was updated.';return}
     if(!matches(rows[0])){$('st-msg').textContent='Saved, but verification of the returned profile did not match — please reopen Settings and check every field.';return}
     let we=null;
-    try{ // sync denormalised creator_name/available on existing work cards (0 works is fine)
+    if(!client)try{ // sync denormalised creator_name/available on existing work cards (0 works is fine)
       const r=await sb.from('works').update({creator_name:patch.name,available:patch.available})
         .eq('creator_id',state.user.id).select('id,creator_name,available');
       we=r.error||null;
