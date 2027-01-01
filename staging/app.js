@@ -58,6 +58,30 @@ async function usernameAvailable(u){ // true/false, or null when check unavailab
   return null;
 }
 const profileShareUrl=u=>location.origin+location.pathname+'?u='+encodeURIComponent(u);
+/* Phase 2C free portfolio themes. Default 'cinematic' = approved Phase 2B look,
+   so existing portfolios do not change until the creator picks a theme. */
+const PF_THEMES={
+ minimal:{label:'Minimal',sub:'Minimal Studio',mode:'light',accent:'#171717'},
+ cinematic:{label:'Cinematic',sub:'Frame / Films',mode:'dark',accent:'#C8F539'},
+ creative:{label:'Creative',sub:'Play / Studio',mode:'light',accent:'#FF6433'},
+ premium:{label:'Premium',sub:'Still / Studio',mode:'dark',accent:'#D4AF37'},
+ gallery:{label:'Gallery',sub:'Art / Archive',mode:'light',accent:'#8A5A2B'},
+ professional:{label:'Professional',sub:'Creative / Profile',mode:'light',accent:'#2563EB'}};
+const PF_FONTS=['modern','editorial','classic','bold','mono'];
+const pfThemeOf=p=>PF_THEMES[p&&p.theme]?p.theme:'cinematic';
+const pfModeOf=p=>['light','dark'].includes(p&&p.theme_mode)?p.theme_mode:PF_THEMES[pfThemeOf(p)].mode;
+const pfAccentOf=p=>/^#[0-9a-fA-F]{6}$/.test(p&&p.theme_accent||'')?p.theme_accent:PF_THEMES[pfThemeOf(p)].accent;
+const pfFontOf=p=>PF_FONTS.includes(p&&p.theme_font)?p.theme_font:'';
+const pfLayoutOf=p=>['grid','large','list'].includes(p&&p.theme_layout)?p.theme_layout:'grid';
+const pfSectionsOf=p=>(p&&p.theme_sections)==='about-work'?'about-work':'work-about';
+function pfOnAccent(hex){const n=parseInt(hex.slice(1),16),r=n>>16&255,g=n>>8&255,b=n&255;
+ return (0.299*r+0.587*g+0.114*b)>150?'#171717':'#FFFFFF';}
+function safeImageUrl(raw){try{const u=new URL(String(raw||'').trim());
+ return u.protocol==='https:'&&!u.username&&!u.password?u.href:'';}catch{return ''}}
+function pfWrapClass(p){return 'pf-wrap pf-theme-'+pfThemeOf(p)+' pf-mode-'+pfModeOf(p)
+ +' pf-layout-'+pfLayoutOf(p)+(pfFontOf(p)?' pf-font-'+pfFontOf(p):'');}
+function pfWrapStyle(p){const a=pfAccentOf(p);return '--pf-accent:'+a+';--pf-on-accent:'+pfOnAccent(a);}
+
 let enquiryInFlight=false;
 let publishInFlight=false;
 let isRecoverySession=false; // true only from a recovery link / PASSWORD_RECOVERY event
@@ -74,7 +98,7 @@ function syncCreatorNames(){ // keep work cards in step with the freshest known 
 
 /* ===== UI navigation ===== */
 function show(view){
-  if(view!=='portfolio')document.body.classList.remove('portfolio-mode');
+  if(view!=='portfolio')document.body.classList.remove('portfolio-mode','pf-light');
   if(view==='publish'&&!isCreator()){ // form itself requires a Creator sign-in, not just submit
     const signedIn=!!state.user;
     view=signedIn?'home':'signin';
@@ -197,8 +221,8 @@ async function google(){
   }catch(e){msg.textContent='Google sign-in failed: '+errText(e);if(btn)btn.disabled=false;}
 }
 function clearSettingsFields(){
-  ['st-name','st-username','st-headline','st-skills','st-company','st-city','st-phone','st-about','st-lang','st-rate','st-cur-pass','st-new-pass','st-new-pass2'].forEach(id=>{const el=$(id);if(el)el.value=''});
-  ['st-available','st-showcity','st-showrates'].forEach(id=>{const el=$(id);if(el)el.checked=false});
+  ['st-name','st-username','st-headline','st-skills','st-company','st-city','st-phone','st-about','st-lang','st-rate','st-cover-url','st-logo-url','st-cur-pass','st-new-pass','st-new-pass2'].forEach(id=>{const el=$(id);if(el)el.value=''});
+  ['st-available','st-showcity','st-showrates','st-accent-custom'].forEach(id=>{const el=$(id);if(el)el.checked=false});
   ['st-msg','st-pass-msg','st-username-msg'].forEach(id=>{const el=$(id);if(el)el.textContent=''});
 }
 function clearPasswordFields(){
@@ -475,7 +499,7 @@ async function openProfile(creatorId){
 async function openPortfolioByUsername(raw){ // Phase 2B: personal portfolio website, public ?u=username
   const u=normalizeUsername(raw);
   const box=$('view-portfolio');
-  const fail=msg=>{document.body.classList.add('portfolio-mode');box.innerHTML='<div class="pf-hero"><p class="tag">We Are Creators</p><h1>Portfolio not found</h1><p class="muted">'+esc(msg)+'</p><button class="btn primary" data-nav="home">Explore Creators</button></div>';show('portfolio');document.body.classList.add('portfolio-mode');bindNav(box);return false;};
+  const fail=msg=>{document.body.classList.remove('pf-light');document.body.classList.add('portfolio-mode');box.innerHTML='<div class="pf-hero"><p class="tag">We Are Creators</p><h1>Portfolio not found</h1><p class="muted">'+esc(msg)+'</p><button class="btn primary" data-nav="home">Explore Creators</button></div>';show('portfolio');document.body.classList.add('portfolio-mode');bindNav(box);return false;};
   if(!u||usernameProblem(u))return fail('This portfolio address is not valid.');
   let p,mine=[],worksError='';
   try{
@@ -493,23 +517,28 @@ async function openPortfolioByUsername(raw){ // Phase 2B: personal portfolio web
     :isClient()?'<button class="btn primary" id="pfDiscuss">Discuss Project</button>'
     :!state.profile?'<button class="btn primary" id="pfDiscuss">Discuss Project</button>'
     :'<span class="muted">Project discussions are initiated by client accounts.</span>';
-  box.innerHTML=`
-   <div class="pf-nav"><b>${esc(p.name)}</b><nav><a class="link" href="#pf-work">Work</a><a class="link" href="#pf-about">About</a>${discussBtn}</nav></div>
-   <div class="pf-hero"><p class="tag">@${esc(p.username)}${p.show_city&&p.city?' · '+esc(p.city):''}${p.available?' · ● Available now':''}</p>
-    <h1>${esc(p.name)}</h1>${p.headline?'<p class="pf-head">'+esc(p.headline)+'</p>':''}
-    ${p.about?'<p class="muted">'+esc(p.about)+'</p>':''}
-    <p>${discussBtn} <button class="btn ghost" id="pfShare">Copy Portfolio Link</button></p></div>
-   <div class="pf-sec" id="pf-work"><h2>Selected <em>works</em></h2>
+  const cover=safeImageUrl(p.cover_url),logo=safeImageUrl(p.logo_url);
+  const workSec=`<div class="pf-sec" id="pf-work"><h2>Selected <em>works</em></h2>
     ${worksError?'<p class="muted">Could not refresh selected works: '+esc(worksError)+'</p>':''}
     <div class="chips" id="pfCats">${cats.map((c,i)=>'<button class="chip'+(i===0?' active':'')+'" data-pfcat="'+esc(c)+'">'+esc(c)+'</button>').join('')}</div>
-    <div class="grid" id="pfGrid"></div></div>
-   <div class="pf-sec" id="pf-about"><h2>About</h2>
+    <div class="grid" id="pfGrid"></div></div>`;
+  const aboutSec=`<div class="pf-sec" id="pf-about"><h2>About</h2>
     ${p.about?'<p class="muted">'+esc(p.about)+'</p>':'<p class="muted">Creator on We Are Creators.</p>'}
     <div class="rate">${p.skills?'<div><b>'+esc(p.skills)+'</b><span>Skills</span></div>':''}
     ${p.languages?'<div><b>'+esc(p.languages)+'</b><span>Languages</span></div>':''}
     ${p.show_rates&&p.rate?'<div><b>'+esc(p.rate)+'</b><span>Starting rate</span></div>':''}
-    ${p.category?'<div><b>'+esc(p.category)+'</b><span>Category</span></div>':''}</div></div>
-   <div class="pf-foot"><span>Powered by We Are Creators ✦</span><button class="link" data-nav="home">Explore the Hub</button></div>`;
+    ${p.category?'<div><b>'+esc(p.category)+'</b><span>Category</span></div>':''}</div></div>`;
+  box.innerHTML=`<div class="${pfWrapClass(p)}" style="${pfWrapStyle(p)}"><div class="pf-inner">
+   <div class="pf-nav"><b>${logo?'<img class="pf-logo" src="'+esc(logo)+'" alt="" referrerpolicy="no-referrer">':''}${esc(p.name)}</b><nav><a class="link" href="#pf-work">Work</a><a class="link" href="#pf-about">About</a>${discussBtn}</nav></div>
+   ${cover?'<img class="pf-cover" src="'+esc(cover)+'" alt="" referrerpolicy="no-referrer">':''}
+   <div class="pf-hero"><p class="tag">@${esc(p.username)}${p.show_city&&p.city?' · '+esc(p.city):''}${p.available?' · ● Available now':''}</p>
+    <h1>${esc(p.name)}</h1>${p.headline?'<p class="pf-head">'+esc(p.headline)+'</p>':''}
+    ${p.about?'<p class="muted">'+esc(p.about)+'</p>':''}
+    <p>${discussBtn} <button class="btn ghost" id="pfShare">Copy Portfolio Link</button></p></div>
+   ${pfSectionsOf(p)==='about-work'?aboutSec+workSec:workSec+aboutSec}
+   <div class="pf-foot"><span>Powered by We Are Creators ✦</span><button class="link" data-nav="home">Explore the Hub</button></div>
+  </div></div>`;
+  document.body.classList.toggle('pf-light',pfModeOf(p)==='light');
   document.body.classList.add('portfolio-mode');show('portfolio');document.body.classList.add('portfolio-mode');bindNav(box);
   const renderWorks=cat=>{const list=cat==='All Work'?mine:mine.filter(w=>w.category===cat);
     $('pfGrid').innerHTML=list.length?list.map(cardHtml).join(''):'<p class="muted">No work published yet.</p>';
@@ -622,7 +651,48 @@ function fillSettings(){
   $('st-company').value=p.company||'';$('st-city').value=p.city||'';
   $('st-phone').value=p.phone||'';$('st-about').value=p.about||'';$('st-lang').value=p.languages||'';
   $('st-rate').value=p.rate||'';$('st-available').checked=!!p.available;
+  const themeBox=$('st-theme-box');if(themeBox){themeBox.hidden=isClient;themeBox.style.display=isClient?'none':'';}
+  if(!isClient)fillThemeSettings(p);
   $('st-showcity').checked=p.show_city!==false;$('st-showrates').checked=p.show_rates!==false;
+}
+
+function themeDraft(){ // current Settings choices as a profile-like object (validated)
+  const picked=document.querySelector('input[name="st-theme"]:checked');
+  return {theme:picked?picked.value:'cinematic',theme_mode:$('st-theme-mode').value||null,
+   theme_accent:$('st-accent-custom').checked?$('st-theme-accent').value:null,
+   theme_font:$('st-theme-font').value||null,theme_layout:$('st-theme-layout').value,
+   theme_sections:$('st-theme-sections').value,
+   cover_url:$('st-cover-url').value.trim()||null,logo_url:$('st-logo-url').value.trim()||null};
+}
+function renderThemePreview(){
+  const box=$('st-theme-preview');if(!box||!state.profile||state.profile.role==='Client')return;
+  const d=themeDraft(),p={...state.profile,...d};
+  box.innerHTML='<div class="'+pfWrapClass(p)+' pf-preview" style="'+pfWrapStyle(p)+'">'
+   +'<p class="tag">@'+esc(p.username||'username')+'</p><h3>'+esc(p.name||'Your name')+'</h3>'
+   +(p.headline?'<p><b>'+esc(p.headline)+'</b></p>':'')
+   +'<p><button class="btn primary" type="button">Discuss Project</button> '
+   +'<span class="chip active">'+esc(PF_THEMES[pfThemeOf(p)].label)+' · Free</span></p></div>';
+}
+function fillThemeSettings(p){
+  const grid=$('st-theme-grid');
+  if(grid&&!grid.children.length){
+    grid.innerHTML=Object.entries(PF_THEMES).map(([key,t])=>
+     '<label class="theme-card"><input type="radio" name="st-theme" value="'+key+'">'
+     +'<span class="theme-swatch pf-theme-'+key+' pf-mode-'+t.mode+'" style="--pf-accent:'+t.accent+'"><i></i><i></i><i></i></span>'
+     +'<b>'+t.label+'</b><span class="muted">'+t.sub+' · Free</span></label>').join('');
+    grid.querySelectorAll('input').forEach(el=>el.addEventListener('change',renderThemePreview));
+    ['st-theme-mode','st-theme-font','st-theme-layout','st-theme-sections'].forEach(id=>$(id).addEventListener('change',renderThemePreview));
+    ['st-accent-custom','st-theme-accent'].forEach(id=>$(id).addEventListener('input',renderThemePreview));
+  }
+  const radio=document.querySelector('input[name="st-theme"][value="'+pfThemeOf(p)+'"]');
+  if(radio)radio.checked=true;
+  $('st-theme-mode').value=['light','dark'].includes(p.theme_mode)?p.theme_mode:'';
+  $('st-accent-custom').checked=/^#[0-9a-fA-F]{6}$/.test(p.theme_accent||'');
+  if($('st-accent-custom').checked)$('st-theme-accent').value=p.theme_accent;
+  $('st-theme-font').value=pfFontOf(p);$('st-theme-layout').value=pfLayoutOf(p);
+  $('st-theme-sections').value=pfSectionsOf(p);
+  $('st-cover-url').value=p.cover_url||'';$('st-logo-url').value=p.logo_url||'';
+  renderThemePreview();
 }
 async function saveSettings(){
   if(!requireAuth())return;
@@ -635,24 +705,32 @@ async function saveSettings(){
       headline:$('st-headline').value.trim(),skills:$('st-skills').value.trim(),about:$('st-about').value.trim(),
       city:$('st-city').value.trim(),languages:$('st-lang').value.trim(),
       rate:$('st-rate').value.trim(),available:$('st-available').checked,
-      show_city:$('st-showcity').checked,show_rates:$('st-showrates').checked};
+      show_city:$('st-showcity').checked,show_rates:$('st-showrates').checked,...themeDraft()};
   if(!patch.name){$('st-msg').textContent='Name required.';return}
   if(!client){
     if(state.profile.username&&!patch.username){$('st-msg').textContent='Your username cannot be removed. You can change it to another available username.';return}
     const up=usernameProblem(patch.username||'');if(up){$('st-msg').textContent=up;return}
     if(patch.headline.length>120){$('st-msg').textContent='Headline must be 120 characters or less.';return}
     if(patch.skills.length>300){$('st-msg').textContent='Skills must be 300 characters or less.';return}
+    if(patch.cover_url&&!safeImageUrl(patch.cover_url)){$('st-msg').textContent='Cover image must be a valid https URL.';return}
+    if(patch.logo_url&&!safeImageUrl(patch.logo_url)){$('st-msg').textContent='Logo image must be a valid https URL.';return}
   }
   $('stBtn').disabled=true;$('st-msg').textContent='Saving…';
   if(!client&&patch.username&&patch.username!==state.profile.username
      &&await usernameAvailable(patch.username)===false){
     $('stBtn').disabled=false;$('st-msg').textContent='That username is already taken. Please choose another.';return;
   }
-  const fields=Object.keys(patch);
+  let fields=Object.keys(patch),themeDeferred=false;
   const matches=row=>!!row&&fields.every(f=>(row[f]??'')===(patch[f]??'')||String(row[f]??'')===String(patch[f]??''));
   try{
-    const {data:rows,error}=await sb.from('profiles').update(patch).eq('id',state.user.id)
+    let {data:rows,error}=await sb.from('profiles').update(patch).eq('id',state.user.id)
       .select('id,'+fields.join(','));
+    if(error&&!client&&/theme|cover_url|logo_url|column|schema cache/i.test(error.message)){
+      // Theme columns not migrated yet: Phase 1/2A settings must still save.
+      const base={...patch};['theme','theme_mode','theme_accent','theme_font','theme_layout','theme_sections','cover_url','logo_url'].forEach(k=>delete base[k]);
+      fields=Object.keys(base);themeDeferred=true;
+      ({data:rows,error}=await sb.from('profiles').update(base).eq('id',state.user.id).select('id,'+fields.join(',')));
+    }
     if(error){$('st-msg').textContent=/username|duplicate|unique/i.test(error.message)?'That username is already taken. Please choose another.':'Save failed: '+error.message;return}
     if(!rows||!rows.length){$('st-msg').textContent='Save failed: no profile row was updated.';return}
     if(!matches(rows[0])){$('st-msg').textContent='Saved, but verification of the returned profile did not match — please reopen Settings and check every field.';return}
@@ -666,7 +744,7 @@ async function saveSettings(){
     }catch(e){we=e;}
     await refreshAuth();await loadCreators();await loadWorks();syncCreatorNames();
     const ok=matches(state.profile);
-    $('st-msg').textContent=ok?('Settings saved ✓'+(we?' (work cards will sync on next publish: '+errText(we)+')':'')):'Saved, but verification did not match — please reopen Settings and check every field.';
+    $('st-msg').textContent=ok?('Settings saved ✓'+(themeDeferred?' Theme choices will apply once the theme update is live.':'')+(we?' (work cards will sync on next publish: '+errText(we)+')':'')):'Saved, but verification did not match — please reopen Settings and check every field.';
   }catch(e){$('st-msg').textContent='Save failed: '+errText(e);}
   finally{$('stBtn').disabled=false;}
 }

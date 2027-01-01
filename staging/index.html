@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>We Are Creators Hub</title><link rel="icon" href="logo.png">
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital@1&family=Manrope:wght@400;600;700;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital@1&family=Manrope:wght@400;600;700;800&family=JetBrains+Mono:wght@400;700&family=Playfair+Display:wght@600;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script></head>
 <body>
@@ -107,6 +107,21 @@
   <label class="check"><input type="checkbox" id="st-available"> Available for work</label>
   <label class="check"><input type="checkbox" id="st-showcity"> Show my city</label>
   <label class="check"><input type="checkbox" id="st-showrates"> Show my rates</label>
+
+  <div id="st-theme-box">
+  <h3>Portfolio Theme <span class="badge">Free</span></h3>
+  <p class="muted">Six free themes for your portfolio website. All themes and customization are free for creators — no Creator Pro, no paid visibility.</p>
+  <div class="theme-grid" id="st-theme-grid" role="radiogroup" aria-label="Portfolio theme"></div>
+  <label>Appearance<select id="st-theme-mode"><option value="">Theme default</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+  <label class="check"><input type="checkbox" id="st-accent-custom"> Custom brand colour</label>
+  <label>Brand colour<input id="st-theme-accent" type="color" value="#C8F539"></label>
+  <label>Font<select id="st-theme-font"><option value="">Theme default</option><option value="modern">Modern</option><option value="editorial">Editorial</option><option value="classic">Classic</option><option value="bold">Bold</option><option value="mono">Mono</option></select></label>
+  <label>Work layout<select id="st-theme-layout"><option value="grid">Grid</option><option value="large">Large</option><option value="list">List</option></select></label>
+  <label>Section order<select id="st-theme-sections"><option value="work-about">Selected works, then About</option><option value="about-work">About, then Selected works</option></select></label>
+  <label>Cover image URL (https, optional)<input id="st-cover-url" placeholder="https://…"></label>
+  <label>Logo image URL (https, optional)<input id="st-logo-url" placeholder="https://…"></label>
+  <p class="muted">Preview</p><div id="st-theme-preview" aria-live="polite"></div>
+  </div>
   <button class="btn primary" id="stBtn">Save Settings</button><p id="st-msg" role="status"></p>
   <h3>Change Password</h3>
   <p class="muted">For signed-in accounts. Forgot it instead? Sign out and use Forgot password on Sign In.</p>
