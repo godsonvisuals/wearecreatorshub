@@ -428,9 +428,10 @@ async function openProfile(creatorId){
   mine=mine.map(w=>({...w,creator_name:p.name}));
   const own=state.user&&state.user.id===p.id,client=p.role==='Client';
   $('view-profile').innerHTML=`<button class="link" data-nav="home">← Back</button>
-   <h2>${esc(p.name)}</h2><p class="muted">${esc(p.role)}${p.show_city&&p.city?' · '+esc(p.city):''}
+   <h2>${esc(p.name)}</h2><p class="muted">${esc(p.role)}${(client||p.show_city)&&p.city?' · '+esc(p.city):''}
    ${p.available&&!client?' · <span style="color:#C8F539">● Available now</span>':''}</p>
-   ${client?`<div class="rate"><div><b>Client</b><span>Looking for creative talent</span></div></div>
+   ${client?`<div class="rate"><div><b>${esc(p.company||'Client')}</b><span>${p.company?'Company':'Looking for creative talent'}</span></div>${p.city?`<div><b>${esc(p.city)}</b><span>City</span></div>`:''}</div>
+     ${p.about?`<p>${esc(p.about)}</p>`:''}
      ${own?'<button class="btn primary" data-nav="enquiries">Project Enquiries</button>':''}`
      :`<div class="rate">${p.show_rates&&p.rate?`<div><b>${esc(p.rate)}</b><span>Starting rate</span></div>`:''}
        ${p.languages?`<div><b>${esc(p.languages)}</b><span>Languages</span></div>`:''}</div>
