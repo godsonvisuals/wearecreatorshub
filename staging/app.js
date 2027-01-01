@@ -81,6 +81,25 @@ function safeImageUrl(raw){try{const u=new URL(String(raw||'').trim());
 function pfWrapClass(p){return 'pf-wrap pf-theme-'+pfThemeOf(p)+' pf-mode-'+pfModeOf(p)
  +' pf-layout-'+pfLayoutOf(p)+(pfFontOf(p)?' pf-font-'+pfFontOf(p):'');}
 function pfWrapStyle(p){const a=pfAccentOf(p);return '--pf-accent:'+a+';--pf-on-accent:'+pfOnAccent(a);}
+/* Phase 2D portfolio builder: draft config is owner-only (profiles row, never in
+   public_profiles); only portfolio_published is public. NULL published = the
+   approved Phase 2B/2C rendering, unchanged. */
+const PF_SECTION_KEYS=['hero','featured','collections','about','skills','services','experience','credits','testimonials','resume','social','discuss'];
+function pfDefaultConfig(){return {v:1,sections:{
+ hero:{on:true,title:'',sub:''},featured:{on:true},collections:{on:false},
+ about:{on:true,text:''},skills:{on:false},services:{on:false,text:''},
+ experience:{on:false,text:''},credits:{on:false,text:''},testimonials:{on:false,text:''},
+ resume:{on:false,url:''},social:{on:false,text:''},discuss:{on:true}}};}
+function pfConfig(raw){ // whitelist/sanitise any stored config; unknown shapes -> defaults
+ const cfg=pfDefaultConfig();
+ if(!raw||typeof raw!=='object'||!raw.sections||typeof raw.sections!=='object')return cfg;
+ for(const k of PF_SECTION_KEYS){const s=raw.sections[k];if(!s||typeof s!=='object')continue;
+  cfg.sections[k].on=s.on===true;
+  for(const f of ['title','sub','text','url'])if(f in cfg.sections[k])
+   cfg.sections[k][f]=String(s[f]||'').slice(0,2000);}
+ return cfg;
+}
+const pfLines=t=>esc(t).replace(/\n/g,'<br>');
 
 let enquiryInFlight=false;
 let publishInFlight=false;
@@ -99,6 +118,15 @@ function syncCreatorNames(){ // keep work cards in step with the freshest known 
 /* ===== UI navigation ===== */
 function show(view){
   if(view!=='portfolio')document.body.classList.remove('portfolio-mode','pf-light');
+  if(view==='builder'&&!isCreator()){ // owner-only: Creator accounts only
+    const signedIn=!!state.user;
+    view=signedIn?'home':'signin';
+    document.querySelectorAll('.view').forEach(v=>v.hidden=true);
+    $('view-'+view).hidden=false;window.scrollTo(0,0);
+    if(signedIn)$('feedMsg').textContent=state.profile?'Only Creator accounts have a portfolio builder.':'Your profile is still loading — please try Portfolio Builder again in a moment.';
+    else $('si-msg').textContent='Sign in with a Creator account to build your portfolio website.';
+    return;
+  }
   if(view==='publish'&&!isCreator()){ // form itself requires a Creator sign-in, not just submit
     const signedIn=!!state.user;
     view=signedIn?'home':'signin';
@@ -112,6 +140,7 @@ function show(view){
   $('view-'+view).hidden=false;window.scrollTo(0,0);
   if(view==='enquiries')loadEnquiries();
   if(view==='settings')fillSettings();
+  if(view==='builder')fillBuilder();
   if(view==='creators'){renderCreators();loadCreators().then(renderCreators);}
 }
 function requireAuth(next){
@@ -173,6 +202,7 @@ function renderAuth(){
   else if(state.user){chip.textContent=state.profileError||'Profile setup incomplete';btn.hidden=true;out.hidden=false;if(mOut)mOut.hidden=false;}
   else{chip.textContent='';btn.hidden=false;out.hidden=true;if(mOut)mOut.hidden=true;}
   const mineBtn=$('myProfileBtn');if(mineBtn)mineBtn.textContent=isClient()?'My Profile':'My Portfolio';
+  const bb=$('builderBtn');if(bb)bb.hidden=!isCreator();
   const sv=$('view-settings');if(sv&&!sv.hidden)fillSettings();
 }
 async function signIn(){
@@ -239,7 +269,7 @@ function clearDrafts(){ // private drafts never survive logout; public works/cre
   ['fb-text','fb-contact'].forEach(id=>{const el=$(id);if(el)el.value=''});
   ['fb-role','fb-rating'].forEach(id=>{const el=$(id);if(el)el.selectedIndex=0});
   const fbMsg=$('fb-msg');if(fbMsg)fbMsg.textContent='';
-  clearSettingsFields();clearPasswordFields();
+  clearSettingsFields();clearPasswordFields();clearBuilderFields();
   state.query='';state.cat='All Work';
   const search=$('search');if(search)search.value='';
   document.querySelectorAll('#catChips .chip').forEach(ch=>ch.classList.toggle('active',ch.dataset.cat==='All Work'));
@@ -486,6 +516,7 @@ async function openProfile(creatorId){
        ${p.languages?`<div><b>${esc(p.languages)}</b><span>Languages</span></div>`:''}</div>
        ${p.username?'<button class="btn ghost" id="pShare">Copy Portfolio Link</button><button class="btn ghost" id="pSite">View Portfolio Website</button>':''}
        ${!own&&(!state.profile||isClient())?'<button class="btn primary" id="pDiscuss">Discuss Project</button>':''}`}
+   ${own&&!client?'<button class="btn ghost" data-nav="builder">Portfolio Builder</button>':''}
    ${own?'<button class="btn ghost" data-nav="settings">Edit Profile / Settings</button>':''}
    ${client?'':`<h3>Portfolio</h3>${worksError?'<p class="muted">Could not refresh this portfolio: '+esc(worksError)+' Showing the last loaded work.</p>':''}<div class="grid">${mine.length?mine.map(cardHtml).join(''):'<p class="muted">No work published yet.</p>'}</div>`}`;
   show('profile');bindNav($('view-profile'));
@@ -510,49 +541,76 @@ async function openPortfolioByUsername(raw){ // Phase 2B: personal portfolio web
       if(we)worksError=we.message;else mine=(ws||[]).map(w=>({...w,creator_name:p.name}));}
   }catch(e){return fail('Could not load this portfolio: '+errText(e));}
   if(!p)return fail('No creator found for @'+u+'.');
+  renderPortfolio(p,mine,worksError,pfConfig(p.portfolio_published),false);
+  return true;
+}
+function renderPortfolio(p,mine,worksError,cfg,isPreview){ // 2B/2C page + 2D sections
+  const box=$('view-portfolio');const S=cfg.sections;
   document.title=p.name+' — We Are Creators';
   const own=state.user&&state.user.id===p.id;
   const cats=['All Work',...new Set(mine.map(w=>w.category).filter(Boolean))];
-  const discussBtn=own?'<button class="btn ghost" data-nav="settings">Edit Profile / Settings</button>'
+  const discussBtn=!S.discuss.on?''
+    :own?'<button class="btn ghost" data-nav="builder">Portfolio Builder</button><button class="btn ghost" data-nav="settings">Edit Profile / Settings</button>'
     :isClient()?'<button class="btn primary" id="pfDiscuss">Discuss Project</button>'
     :!state.profile?'<button class="btn primary" id="pfDiscuss">Discuss Project</button>'
     :'<span class="muted">Project discussions are initiated by client accounts.</span>';
   const cover=safeImageUrl(p.cover_url),logo=safeImageUrl(p.logo_url);
-  const workSec=`<div class="pf-sec" id="pf-work"><h2>Selected <em>works</em></h2>
+  const workSec=S.featured.on?`<div class="pf-sec" id="pf-work"><h2>Selected <em>works</em></h2>
     ${worksError?'<p class="muted">Could not refresh selected works: '+esc(worksError)+'</p>':''}
     <div class="chips" id="pfCats">${cats.map((c,i)=>'<button class="chip'+(i===0?' active':'')+'" data-pfcat="'+esc(c)+'">'+esc(c)+'</button>').join('')}</div>
-    <div class="grid" id="pfGrid"></div></div>`;
-  const aboutSec=`<div class="pf-sec" id="pf-about"><h2>About</h2>
-    ${p.about?'<p class="muted">'+esc(p.about)+'</p>':'<p class="muted">Creator on We Are Creators.</p>'}
-    <div class="rate">${p.skills?'<div><b>'+esc(p.skills)+'</b><span>Skills</span></div>':''}
+    <div class="grid" id="pfGrid"></div></div>`:'';
+  const aboutText=S.about.text||p.about;
+  const aboutSec=S.about.on?`<div class="pf-sec" id="pf-about"><h2>About</h2>
+    ${aboutText?'<p class="muted">'+pfLines(aboutText)+'</p>':'<p class="muted">Creator on We Are Creators.</p>'}
+    <div class="rate">${!S.skills.on&&p.skills?'<div><b>'+esc(p.skills)+'</b><span>Skills</span></div>':''}
     ${p.languages?'<div><b>'+esc(p.languages)+'</b><span>Languages</span></div>':''}
     ${p.show_rates&&p.rate?'<div><b>'+esc(p.rate)+'</b><span>Starting rate</span></div>':''}
-    ${p.category?'<div><b>'+esc(p.category)+'</b><span>Category</span></div>':''}</div></div>`;
-  box.innerHTML=`<div class="${pfWrapClass(p)}" style="${pfWrapStyle(p)}"><div class="pf-inner">
-   <div class="pf-nav"><b>${logo?'<img class="pf-logo" src="'+esc(logo)+'" alt="" referrerpolicy="no-referrer">':''}${esc(p.name)}</b><nav><a class="link" href="#pf-work">Work</a><a class="link" href="#pf-about">About</a>${discussBtn}</nav></div>
-   ${cover?'<img class="pf-cover" src="'+esc(cover)+'" alt="" referrerpolicy="no-referrer">':''}
-   <div class="pf-hero"><p class="tag">@${esc(p.username)}${p.show_city&&p.city?' · '+esc(p.city):''}${p.available?' · ● Available now':''}</p>
-    <h1>${esc(p.name)}</h1>${p.headline?'<p class="pf-head">'+esc(p.headline)+'</p>':''}
+    ${p.category?'<div><b>'+esc(p.category)+'</b><span>Category</span></div>':''}</div></div>`:'';
+  const textSec=(key,title)=>S[key].on&&S[key].text?'<div class="pf-sec"><h2>'+title+'</h2><p class="muted">'+pfLines(S[key].text)+'</p></div>':'';
+  const collectionsSec=S.collections.on?'<div class="pf-sec"><h2>Collections</h2>'
+    +(cats.slice(1).length?cats.slice(1).map(c=>'<h3>'+esc(c)+'</h3><div class="grid">'
+      +mine.filter(w=>w.category===c).map(cardHtml).join('')+'</div>').join('')
+      :'<p class="muted">No work published yet.</p>')+'</div>':'';
+  const skillsSec=S.skills.on?'<div class="pf-sec"><h2>Skills</h2>'
+    +(p.skills?'<div class="chips">'+p.skills.split(',').map(x=>x.trim()).filter(Boolean)
+      .map(x=>'<span class="chip">'+esc(x)+'</span>').join('')+'</div>':'<p class="muted">Add skills in Settings.</p>')+'</div>':'';
+  const resumeUrl=safeImageUrl(S.resume.url);
+  const resumeSec=S.resume.on&&resumeUrl?'<div class="pf-sec"><h2>Resume</h2><a class="btn primary" href="'+esc(resumeUrl)+'" target="_blank" rel="noopener noreferrer">Download Resume</a></div>':'';
+  const socialLinks=S.social.on?S.social.text.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{
+    const i=l.indexOf('|');if(i<0)return '';const label=l.slice(0,i).trim(),url=safeImageUrl(l.slice(i+1).trim());
+    return label&&url?'<a class="chip" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+'</a>':'';}).filter(Boolean):[];
+  const socialSec=socialLinks.length?'<div class="pf-sec"><h2>Connect</h2><div class="chips">'+socialLinks.join('')+'</div></div>':'';
+  const heroSec=S.hero.on?`<div class="pf-hero"><p class="tag">@${esc(p.username||'')}${p.show_city&&p.city?' · '+esc(p.city):''}${p.available?' · ● Available now':''}</p>
+    <h1>${esc(S.hero.title||p.name)}</h1>${(S.hero.sub||p.headline)?'<p class="pf-head">'+esc(S.hero.sub||p.headline)+'</p>':''}
     ${p.about?'<p class="muted">'+esc(p.about)+'</p>':''}
-    <p>${discussBtn} <button class="btn ghost" id="pfShare">Copy Portfolio Link</button></p></div>
+    <p>${discussBtn} <button class="btn ghost" id="pfShare">Copy Portfolio Link</button></p></div>`
+    :'<p>'+discussBtn+' <button class="btn ghost" id="pfShare">Copy Portfolio Link</button></p>';
+  box.innerHTML=`<div class="${pfWrapClass(p)}" style="${pfWrapStyle(p)}"><div class="pf-inner">
+   ${isPreview?'<div class="pf-preview-bar"><b>Draft preview — only you can see this.</b> <button class="btn ghost" data-nav="builder">Back to Builder</button></div>':''}
+   <div class="pf-nav"><b>${logo?'<img class="pf-logo" src="'+esc(logo)+'" alt="" referrerpolicy="no-referrer">':''}${esc(p.name)}</b><nav>${S.featured.on?'<a class="link" href="#pf-work">Work</a>':''}${S.about.on?'<a class="link" href="#pf-about">About</a>':''}${discussBtn}</nav></div>
+   ${cover?'<img class="pf-cover" src="'+esc(cover)+'" alt="" referrerpolicy="no-referrer">':''}
+   ${heroSec}
    ${pfSectionsOf(p)==='about-work'?aboutSec+workSec:workSec+aboutSec}
+   ${collectionsSec}${skillsSec}${textSec('services','Services')}${textSec('experience','Experience')}
+   ${textSec('credits','Credits')}${textSec('testimonials','Testimonials')}${resumeSec}${socialSec}
    <div class="pf-foot"><span>Powered by We Are Creators ✦</span><button class="link" data-nav="home">Explore the Hub</button></div>
   </div></div>`;
   document.body.classList.toggle('pf-light',pfModeOf(p)==='light');
   document.body.classList.add('portfolio-mode');show('portfolio');document.body.classList.add('portfolio-mode');bindNav(box);
-  const renderWorks=cat=>{const list=cat==='All Work'?mine:mine.filter(w=>w.category===cat);
-    $('pfGrid').innerHTML=list.length?list.map(cardHtml).join(''):'<p class="muted">No work published yet.</p>';
-    $('pfGrid').querySelectorAll('[data-work]').forEach(el=>el.onclick=()=>openWork(el.dataset.work));};
-  renderWorks('All Work');
-  box.querySelectorAll('[data-pfcat]').forEach(el=>el.onclick=()=>{box.querySelectorAll('[data-pfcat]').forEach(c=>c.classList.toggle('active',c===el));renderWorks(el.dataset.pfcat);});
+  if(S.featured.on){
+    const renderWorks=cat=>{const list=cat==='All Work'?mine:mine.filter(w=>w.category===cat);
+      $('pfGrid').innerHTML=list.length?list.map(cardHtml).join(''):'<p class="muted">No work published yet.</p>';
+      $('pfGrid').querySelectorAll('[data-work]').forEach(el=>el.onclick=()=>openWork(el.dataset.work));};
+    renderWorks('All Work');
+    box.querySelectorAll('[data-pfcat]').forEach(el=>el.onclick=()=>{box.querySelectorAll('[data-pfcat]').forEach(c=>c.classList.toggle('active',c===el));renderWorks(el.dataset.pfcat);});
+  }
+  box.querySelectorAll('.pf-sec .grid [data-work]').forEach(el=>{if(!el.onclick)el.onclick=()=>openWork(el.dataset.work);});
   box.querySelectorAll('#pfDiscuss').forEach(d=>d.onclick=()=>{
     if(isClient()){openDiscuss(p.id,p.name);return;}
-    // Guest: Discuss Project is client-only — sign in as Client first.
     state.role='Client';document.querySelectorAll('.role').forEach(r=>r.classList.toggle('active',r.dataset.role==='Client'));
     show('signin');$('si-msg').textContent='Sign in with a Client account to discuss a project with '+p.name+'.';});
   const sh=$('pfShare');if(sh)sh.onclick=async()=>{const url=profileShareUrl(p.username);
     try{await navigator.clipboard.writeText(url);sh.textContent='Link Copied ✓';}catch{prompt('Copy portfolio link',url);}};
-  return true;
 }
 async function openProfileByUsername(raw){return openPortfolioByUsername(raw);}
 function renderCreators(){
@@ -749,6 +807,96 @@ async function saveSettings(){
   finally{$('stBtn').disabled=false;}
 }
 
+/* ===== Phase 2D Portfolio Builder (owner-only draft → preview → publish) ===== */
+const BD_FIELDS={hero:['bd-hero-title','bd-hero-sub'],about:['bd-about-text'],
+ services:['bd-services-text'],experience:['bd-experience-text'],credits:['bd-credits-text'],
+ testimonials:['bd-testimonials-text'],resume:['bd-resume-url'],social:['bd-social-text']};
+function clearBuilderFields(){
+  document.querySelectorAll('#view-builder input,#view-builder textarea').forEach(el=>{
+    if(el.type==='checkbox')el.checked=false;else el.value='';});
+  ['bd-status','bd-msg'].forEach(id=>{const el=$(id);if(el)el.textContent='';});
+}
+function builderReady(){return !!(state.profile&&'portfolio_draft' in state.profile);}
+function fillBuilder(){
+  const status=$('bd-status'),form=$('bd-form');
+  if(!isCreator()){status.textContent='Sign in with a Creator account first.';return;}
+  if(!builderReady()){ // pre-migration: builder waits, everything else unaffected
+    status.textContent='Portfolio Builder is being set up — please try again shortly.';
+    if(form)form.hidden=true;return;}
+  if(form)form.hidden=false;
+  const cfg=pfConfig(state.profile.portfolio_draft||state.profile.portfolio_published);
+  for(const k of PF_SECTION_KEYS){const box=$('bd-'+k+'-on');if(box)box.checked=cfg.sections[k].on;}
+  $('bd-hero-title').value=cfg.sections.hero.title;$('bd-hero-sub').value=cfg.sections.hero.sub;
+  $('bd-about-text').value=cfg.sections.about.text;
+  $('bd-services-text').value=cfg.sections.services.text;
+  $('bd-experience-text').value=cfg.sections.experience.text;
+  $('bd-credits-text').value=cfg.sections.credits.text;
+  $('bd-testimonials-text').value=cfg.sections.testimonials.text;
+  $('bd-resume-url').value=cfg.sections.resume.url;
+  $('bd-social-text').value=cfg.sections.social.text;
+  const pub=state.profile.portfolio_published,draft=state.profile.portfolio_draft;
+  const unpublished=draft&&JSON.stringify(pfConfig(draft))!==JSON.stringify(pfConfig(pub));
+  status.textContent=pub?('Published website is live'+(state.profile.portfolio_published_at?' (last published '+new Date(state.profile.portfolio_published_at).toLocaleString()+')':'')+'.'+(unpublished?' You have unpublished draft changes.':''))
+    :'Not published yet — visitors see your standard portfolio until you publish.';
+  $('bd-msg').textContent='';
+}
+function builderConfig(){ // read + validate form; returns config or null with message set
+  const cfg=pfDefaultConfig();
+  for(const k of PF_SECTION_KEYS)cfg.sections[k].on=$('bd-'+k+'-on').checked;
+  cfg.sections.hero.title=$('bd-hero-title').value.trim().slice(0,120);
+  cfg.sections.hero.sub=$('bd-hero-sub').value.trim().slice(0,160);
+  cfg.sections.about.text=$('bd-about-text').value.trim();
+  cfg.sections.services.text=$('bd-services-text').value.trim();
+  cfg.sections.experience.text=$('bd-experience-text').value.trim();
+  cfg.sections.credits.text=$('bd-credits-text').value.trim();
+  cfg.sections.testimonials.text=$('bd-testimonials-text').value.trim();
+  cfg.sections.resume.url=$('bd-resume-url').value.trim();
+  cfg.sections.social.text=$('bd-social-text').value.trim();
+  if(cfg.sections.resume.on&&cfg.sections.resume.url&&!safeImageUrl(cfg.sections.resume.url)){
+    $('bd-msg').textContent='Resume link must be a valid https URL.';return null;}
+  if(cfg.sections.resume.on&&!cfg.sections.resume.url){
+    $('bd-msg').textContent='Add your resume link, or turn the Resume section off.';return null;}
+  for(const line of cfg.sections.social.text.split('\n').map(l=>l.trim()).filter(Boolean)){
+    const i=line.indexOf('|');
+    if(cfg.sections.social.on&&(i<0||!line.slice(0,i).trim()||!safeImageUrl(line.slice(i+1).trim()))){
+      $('bd-msg').textContent='Each social link must look like: Label | https://…';return null;}}
+  return cfg;
+}
+let builderInFlight=false;
+async function saveBuilder(publish){
+  if(builderInFlight)return;
+  if(!isCreator()){$('bd-msg').textContent='Only Creator accounts can use the Portfolio Builder.';return;}
+  if(!builderReady()){$('bd-msg').textContent='Portfolio Builder is being set up — please try again shortly.';return;}
+  const cfg=builderConfig();if(!cfg)return;
+  builderInFlight=true;
+  ['bdSaveBtn','bdPreviewBtn','bdPublishBtn'].forEach(id=>$(id).disabled=true);
+  $('bd-msg').textContent=publish?'Publishing…':'Saving draft…';
+  try{
+    const patch=publish?{portfolio_draft:cfg,portfolio_published:cfg,portfolio_published_at:new Date().toISOString()}
+                       :{portfolio_draft:cfg};
+    const {data:rows,error}=await sb.from('profiles').update(patch).eq('id',state.user.id)
+      .select('id,portfolio_draft,portfolio_published,portfolio_published_at');
+    if(error){$('bd-msg').textContent=(publish?'Publish':'Save')+' failed: '+error.message;return;}
+    if(!rows||!rows.length){$('bd-msg').textContent='Save failed: no profile row was updated.';return;}
+    const saved=publish?rows[0].portfolio_published:rows[0].portfolio_draft;
+    if(JSON.stringify(pfConfig(saved))!==JSON.stringify(cfg)){
+      $('bd-msg').textContent='Saved, but verification did not match — please reopen the Builder and check.';return;}
+    await refreshAuth();fillBuilder();
+    $('bd-msg').textContent=publish?'Website published ✦ Visitors now see this version.':'Draft saved ✓ Only you can see it until you publish.';
+  }catch(e){$('bd-msg').textContent='Save failed: '+errText(e);}
+  finally{builderInFlight=false;['bdSaveBtn','bdPreviewBtn','bdPublishBtn'].forEach(id=>{const el=$(id);if(el)el.disabled=false;});}
+}
+async function previewBuilder(){
+  if(!isCreator())return;
+  const cfg=builderConfig();if(!cfg)return;
+  let mine=[],worksError='';
+  try{const {data,error}=await sb.from('public_works').select('*').eq('creator_id',state.user.id)
+    .order('created_at',{ascending:false});
+    if(error)throw error;mine=(data||[]).map(w=>({...w,creator_name:state.profile.name}));
+  }catch(e){worksError=errText(e);mine=state.works.filter(w=>w.creator_id===state.user.id);}
+  renderPortfolio({...state.profile},mine,worksError,cfg,true); // unsaved form config, owner-only view
+}
+
 /* ===== Feedback ===== */
 async function sendFeedback(){
   const msg=$('fb-msg'),text=$('fb-text').value.trim();
@@ -804,6 +952,9 @@ function init(){
   };
   wireUsernameCheck('rg-username','rg-username-msg',false);
   wireUsernameCheck('st-username','st-username-msg',true);
+  const bdS=$('bdSaveBtn');if(bdS)bdS.onclick=()=>saveBuilder(false);
+  const bdP=$('bdPublishBtn');if(bdP)bdP.onclick=()=>saveBuilder(true);
+  const bdV=$('bdPreviewBtn');if(bdV)bdV.onclick=previewBuilder;
   $('siBtn').onclick=signIn;$('rgBtn').onclick=register;$('googleBtn').onclick=google;
   $('forgotBtn').onclick=openRecovery;$('rcSendBtn').onclick=sendRecovery;$('rcUpdateBtn').onclick=updatePassword;$('logoutBtn').onclick=logout;const mOut=$('mobileLogoutBtn');if(mOut)mOut.onclick=logout;const fb=$('fbBtn');if(fb)fb.onclick=sendFeedback;$('pubBtn').onclick=publish;$('stBtn').onclick=saveSettings;const stPass=$('stPassBtn');if(stPass)stPass.onclick=changePassword;
   const mine=()=>{if(requireAuth())openProfile(state.user.id)};

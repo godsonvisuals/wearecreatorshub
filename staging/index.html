@@ -21,6 +21,7 @@
  <h4>Categories</h4><div id="sideCats"></div>
  <h4>You</h4>
  <button id="myProfileBtn">My Portfolio</button>
+ <button data-nav="builder" id="builderBtn" hidden>Portfolio Builder</button>
  <button data-nav="settings">Settings</button>
  <button data-nav="earnings">Earnings</button>
  <button id="logoutBtn" hidden>Logout</button>
@@ -129,6 +130,40 @@
   <label>New password (min 8)<input id="st-new-pass" type="password" autocomplete="new-password"></label>
   <label>Confirm new password<input id="st-new-pass2" type="password" autocomplete="new-password"></label>
   <button class="btn primary" id="stPassBtn">Change Password</button><p id="st-pass-msg" role="status"></p>
+ </section>
+ <section id="view-builder" class="view" hidden>
+  <h2>Portfolio Builder <span class="badge">Free</span></h2>
+  <p class="muted">Build your portfolio website without writing code. Edits stay in your private draft until you publish — visitors only ever see the published version.</p>
+  <p id="bd-status" role="status"></p>
+  <div id="bd-form">
+  <h3>Sections</h3>
+  <label class="check"><input type="checkbox" id="bd-hero-on"> Hero</label>
+  <label>Hero title (blank = your name)<input id="bd-hero-title" maxlength="120"></label>
+  <label>Hero subtitle (blank = your headline)<input id="bd-hero-sub" maxlength="160"></label>
+  <label class="check"><input type="checkbox" id="bd-featured-on"> Featured Works</label>
+  <label class="check"><input type="checkbox" id="bd-collections-on"> Collections (works grouped by category)</label>
+  <label class="check"><input type="checkbox" id="bd-about-on"> About Me</label>
+  <label>About text (blank = your profile About)<textarea id="bd-about-text" rows="3" maxlength="2000"></textarea></label>
+  <label class="check"><input type="checkbox" id="bd-skills-on"> Skills (separate section)</label>
+  <label class="check"><input type="checkbox" id="bd-services-on"> Services</label>
+  <label>Services (one per line)<textarea id="bd-services-text" rows="3" maxlength="2000"></textarea></label>
+  <label class="check"><input type="checkbox" id="bd-experience-on"> Experience</label>
+  <label>Experience<textarea id="bd-experience-text" rows="3" maxlength="2000"></textarea></label>
+  <label class="check"><input type="checkbox" id="bd-credits-on"> Credits</label>
+  <label>Credits<textarea id="bd-credits-text" rows="2" maxlength="2000"></textarea></label>
+  <label class="check"><input type="checkbox" id="bd-testimonials-on"> Testimonials</label>
+  <label>Testimonials<textarea id="bd-testimonials-text" rows="3" maxlength="2000"></textarea></label>
+  <label class="check"><input type="checkbox" id="bd-resume-on"> Resume</label>
+  <label>Resume link (https)<input id="bd-resume-url" placeholder="https://…"></label>
+  <label class="check"><input type="checkbox" id="bd-social-on"> Social Links</label>
+  <label>Social links (one per line: Label | https://…)<textarea id="bd-social-text" rows="3" maxlength="2000" placeholder="Instagram | https://instagram.com/you"></textarea></label>
+  <label class="check"><input type="checkbox" id="bd-discuss-on"> Discuss Project button</label>
+  <p class="muted">Theme, colours, fonts and layout: <button class="link" data-nav="settings">Settings → Portfolio Theme</button> (free).</p>
+  <button class="btn ghost" id="bdSaveBtn">Save Draft</button>
+  <button class="btn ghost" id="bdPreviewBtn">Preview Draft</button>
+  <button class="btn primary" id="bdPublishBtn">Publish Website ✦</button>
+  <p id="bd-msg" role="status"></p>
+  </div>
  </section>
  <section id="view-about" class="view" hidden><h2>About</h2><p>No entertainment. Only work. Show your work. Clients come to you.</p><p class="muted">Creators are the Kings. Discuss Project — never Hire Me. No follower counts, no rankings, no bidding. All creator features free.</p></section>
 
