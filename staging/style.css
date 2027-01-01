@@ -129,3 +129,17 @@ body.pf-light .logo{color:#171717}
  border:1px dashed var(--pf-accent);border-radius:14px;padding:12px 16px;margin:18px 0}
 .pf-sec h3{margin:22px 0 12px}
 a.chip{text-decoration:none;display:inline-block}
+
+/* Phase 2 final correction: media placeholder, focus, contrast safety */
+.thumb{position:relative}
+.thumb-ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+ color:#C8F539;font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:2px;
+ text-transform:uppercase;background:linear-gradient(135deg,#222,#1a1a1a)}
+.thumb.has-thumb .thumb-ph{display:none}
+.thumb{background-color:#222}
+.pf-wrap .thumb-ph{color:var(--pf-accent);background:var(--pf-surface)}
+:focus-visible{outline:3px solid #C8F539;outline-offset:2px}
+.pf-wrap :focus-visible{outline-color:var(--pf-accent)}
+.pf-theme-creative .card{box-shadow:6px 6px 0 var(--pf-brand,var(--pf-accent))}
+@media(max-width:900px){.pf-layout-list .card{grid-template-columns:240px 1fr}}
+@media(max-width:640px){.pf-layout-list .card{grid-template-columns:minmax(0,1fr)}}

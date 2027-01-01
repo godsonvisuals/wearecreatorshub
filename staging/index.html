@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>We Are Creators Hub — Discover Creative Work</title>
 <meta name="description" content="Discover creative work and creator portfolios. Creators are the Kings — all creator features free, no rankings, no bidding. Discuss Project directly with creators.">
-<meta name="robots" content="index,follow">
+<meta name="robots" content="noindex,nofollow"><!-- staging: production hosting must set index,follow -->
 <meta name="theme-color" content="#171717">
 <link rel="canonical" href="https://godsonvisuals.github.io/wearecreatorshub/staging/">
 <meta property="og:type" content="website"><meta property="og:site_name" content="We Are Creators">
@@ -175,11 +175,22 @@
   <label class="check"><input type="checkbox" id="bd-social-on"> Social Links</label>
   <label>Social links (one per line: Label | https://…)<textarea id="bd-social-text" rows="3" maxlength="2000" placeholder="Instagram | https://instagram.com/you"></textarea></label>
   <label class="check"><input type="checkbox" id="bd-discuss-on"> Discuss Project button</label>
+  <h3>Appearance (free)</h3>
+  <p class="muted">Theme changes stay in your private draft — your published website keeps its current look until you publish.</p>
+  <label>Theme<select id="bd-theme"><option value="minimal">Minimal — Free</option><option value="cinematic">Cinematic — Free</option><option value="creative">Creative — Free</option><option value="premium">Premium — Free</option><option value="gallery">Gallery — Free</option><option value="professional">Professional — Free</option></select></label>
+  <label>Appearance<select id="bd-theme-mode"><option value="">Theme default</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+  <label class="check"><input type="checkbox" id="bd-accent-custom"> Custom brand colour</label>
+  <label>Brand colour<input id="bd-theme-accent" type="color" value="#C8F539"></label>
+  <label>Font<select id="bd-theme-font"><option value="">Theme default</option><option value="modern">Modern</option><option value="editorial">Editorial</option><option value="classic">Classic</option><option value="bold">Bold</option><option value="mono">Mono</option></select></label>
+  <label>Work layout<select id="bd-theme-layout"><option value="grid">Grid</option><option value="large">Large</option><option value="list">List</option></select></label>
+  <label>Section order<select id="bd-theme-sections"><option value="work-about">Selected works, then About</option><option value="about-work">About, then Selected works</option></select></label>
+  <label>Cover image URL (https, optional)<input id="bd-cover-url" placeholder="https://…"></label>
+  <label>Logo image URL (https, optional)<input id="bd-logo-url" placeholder="https://…"></label>
   <h3>Sharing &amp; Search (SEO)</h3>
   <p class="muted">How your portfolio appears when shared on WhatsApp, LinkedIn or search. Blank = your name, headline and About are used automatically. Free.</p>
   <label>Share / search title (max 70)<input id="bd-seo-title" maxlength="70" placeholder="Your Name — Video Editor in Coimbatore"></label>
   <label>Share / search description (max 160)<textarea id="bd-seo-desc" rows="2" maxlength="160" placeholder="Selected works, skills and how to discuss a project."></textarea></label>
-  <p class="muted">Theme, colours, fonts and layout: <button class="link" data-nav="settings">Settings → Portfolio Theme</button> (free).</p>
+  <p class="muted">Appearance above is part of Draft → Preview → Publish. Identity fields are in <button class="link" data-nav="settings">Settings</button>.</p>
   <button class="btn ghost" id="bdSaveBtn">Save Draft</button>
   <button class="btn ghost" id="bdPreviewBtn">Preview Draft</button>
   <button class="btn primary" id="bdPublishBtn">Publish Website ✦</button>

@@ -28,16 +28,16 @@ function safeThumbUrl(raw){
   }catch{return ''}
 }
 function thumbFor(link){
-  const m=String(link).match(/(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([\w-]+)/);
+  const m=String(link).match(/(?:youtube(?:-nocookie)?\.com\/(?:watch\?[^#]*v=|shorts\/|live\/|embed\/)|youtu\.be\/)([\w-]+)/);
   if(m)return 'https://img.youtube.com/vi/'+m[1]+'/hqdefault.jpg';
   const d=String(link).match(/drive\.google\.com\/file\/d\/([\w-]+)/);
   if(d)return 'https://drive.google.com/thumbnail?id='+d[1]+'&sz=w640';
   return '';
 }
 function embedFor(link){
-  const m=String(link).match(/(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([\w-]+)/);
+  const m=String(link).match(/(?:youtube(?:-nocookie)?\.com\/(?:watch\?[^#]*v=|shorts\/|live\/|embed\/)|youtu\.be\/)([\w-]+)/);
   if(m)return 'https://www.youtube.com/embed/'+m[1];
-  const v=String(link).match(/vimeo\.com\/(\d+)/);
+  const v=String(link).match(/vimeo\.com\/(?:video\/)?(\d+)/);
   if(v)return 'https://player.vimeo.com/video/'+v[1];
   const d=String(link).match(/drive\.google\.com\/file\/d\/([\w-]+)/);
   if(d)return 'https://drive.google.com/file/d/'+d[1]+'/preview';
@@ -63,7 +63,7 @@ const profileShareUrl=u=>location.origin+location.pathname+'?u='+encodeURICompon
 const PF_THEMES={
  minimal:{label:'Minimal',sub:'Minimal Studio',mode:'light',accent:'#171717'},
  cinematic:{label:'Cinematic',sub:'Frame / Films',mode:'dark',accent:'#C8F539'},
- creative:{label:'Creative',sub:'Play / Studio',mode:'light',accent:'#FF6433'},
+ creative:{label:'Creative',sub:'Play / Studio',mode:'light',accent:'#B23A0E'},
  premium:{label:'Premium',sub:'Still / Studio',mode:'dark',accent:'#D4AF37'},
  gallery:{label:'Gallery',sub:'Art / Archive',mode:'light',accent:'#8A5A2B'},
  professional:{label:'Professional',sub:'Creative / Profile',mode:'light',accent:'#2563EB'}};
@@ -74,13 +74,22 @@ const pfAccentOf=p=>/^#[0-9a-fA-F]{6}$/.test(p&&p.theme_accent||'')?p.theme_acce
 const pfFontOf=p=>PF_FONTS.includes(p&&p.theme_font)?p.theme_font:'';
 const pfLayoutOf=p=>['grid','large','list'].includes(p&&p.theme_layout)?p.theme_layout:'grid';
 const pfSectionsOf=p=>(p&&p.theme_sections)==='about-work'?'about-work':'work-about';
-function pfOnAccent(hex){const n=parseInt(hex.slice(1),16),r=n>>16&255,g=n>>8&255,b=n&255;
- return (0.299*r+0.587*g+0.114*b)>150?'#171717':'#FFFFFF';}
+function pfRgb(hex){const n=parseInt(hex.slice(1),16);return [n>>16&255,n>>8&255,n&255];}
+function pfLum(hex){const c=pfRgb(hex).map(v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4);});
+ return 0.2126*c[0]+0.7152*c[1]+0.0722*c[2];}
+function pfContrast(a,b){const x=pfLum(a),y=pfLum(b);return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05);}
+function pfOnAccent(hex){return pfContrast(hex,'#171717')>=pfContrast(hex,'#FFFFFF')?'#171717':'#FFFFFF';}
+/* Keep the creator's brand colour, nudged only as far as needed for WCAG AA
+   (4.5:1) accent text on the portfolio background. */
+function pfSafeAccent(p){let a=pfAccentOf(p);const bg=pfModeOf(p)==='light'?'#F7F5EF':'#171717';
+ for(let i=0;i<24&&pfContrast(a,bg)<4.5;i++){const t=pfModeOf(p)==='light'?0:255;
+  a='#'+pfRgb(a).map(v=>Math.round(v+(t-v)*0.12).toString(16).padStart(2,'0')).join('');}
+ return a;}
 function safeImageUrl(raw){try{const u=new URL(String(raw||'').trim());
  return u.protocol==='https:'&&!u.username&&!u.password?u.href:'';}catch{return ''}}
 function pfWrapClass(p){return 'pf-wrap pf-theme-'+pfThemeOf(p)+' pf-mode-'+pfModeOf(p)
  +' pf-layout-'+pfLayoutOf(p)+(pfFontOf(p)?' pf-font-'+pfFontOf(p):'');}
-function pfWrapStyle(p){const a=pfAccentOf(p);return '--pf-accent:'+a+';--pf-on-accent:'+pfOnAccent(a);}
+function pfWrapStyle(p){const a=pfSafeAccent(p);return '--pf-accent:'+a+';--pf-on-accent:'+pfOnAccent(a)+';--pf-brand:'+pfAccentOf(p)+';';}
 /* Phase 2D portfolio builder: draft config is owner-only (profiles row, never in
    public_profiles); only portfolio_published is public. NULL published = the
    approved Phase 2B/2C rendering, unchanged. */
@@ -89,7 +98,7 @@ function pfDefaultConfig(){return {v:1,sections:{
  hero:{on:true,title:'',sub:''},featured:{on:true},collections:{on:false},
  about:{on:true,text:''},skills:{on:false},services:{on:false,text:''},
  experience:{on:false,text:''},credits:{on:false,text:''},testimonials:{on:false,text:''},
- resume:{on:false,url:''},social:{on:false,text:''},discuss:{on:true}},seo:{title:'',desc:''}};}
+ resume:{on:false,url:''},social:{on:false,text:''},discuss:{on:true}},seo:{title:'',desc:''},appearance:null};}
 function pfConfig(raw){ // whitelist/sanitise any stored config; unknown shapes -> defaults
  const cfg=pfDefaultConfig();
  if(!raw||typeof raw!=='object'||!raw.sections||typeof raw.sections!=='object')return cfg;
@@ -97,6 +106,15 @@ function pfConfig(raw){ // whitelist/sanitise any stored config; unknown shapes 
   cfg.sections[k].on=s.on===true;
   for(const f of ['title','sub','text','url'])if(f in cfg.sections[k])
    cfg.sections[k][f]=String(s[f]||'').slice(0,2000);}
+ if(raw.appearance&&typeof raw.appearance==='object'){ // draft appearance, published only on Publish
+  const a=raw.appearance;
+  cfg.appearance={theme:PF_THEMES[a.theme]?a.theme:'cinematic',
+   theme_mode:['light','dark'].includes(a.theme_mode)?a.theme_mode:null,
+   theme_accent:/^#[0-9a-fA-F]{6}$/.test(a.theme_accent||'')?a.theme_accent:null,
+   theme_font:PF_FONTS.includes(a.theme_font)?a.theme_font:null,
+   theme_layout:['grid','large','list'].includes(a.theme_layout)?a.theme_layout:'grid',
+   theme_sections:a.theme_sections==='about-work'?'about-work':'work-about',
+   cover_url:safeImageUrl(a.cover_url)||null,logo_url:safeImageUrl(a.logo_url)||null};}
  if(raw.seo&&typeof raw.seo==='object'){ // 2E sharing/search text (published only is public)
   cfg.seo.title=String(raw.seo.title||'').slice(0,70);
   cfg.seo.desc=String(raw.seo.desc||'').slice(0,160);}
@@ -129,8 +147,10 @@ function setSeo(o){
  setMeta('meta[name="twitter:image"]','content',o.image);
  const ld=$('seo-jsonld');if(ld)ld.textContent=JSON.stringify(o.jsonld);
 }
+const isStagingHost=()=>/\/staging(\/|$)/.test(location.pathname);
 function resetSeo(){const url=location.origin+location.pathname;
  setSeo({title:SEO_DEFAULT.title,desc:SEO_DEFAULT.desc,url,type:'website',
+  robots:isStagingHost()?'noindex,nofollow':'index,follow',
   image:url+'logo.png',jsonld:{'@context':'https://schema.org','@type':'WebSite',
   name:'We Are Creators Hub',url}});}
 
@@ -141,6 +161,16 @@ let refreshAuthPromise=null,refreshAuthQueued=false;
 const ENQUIRY_DUPLICATE_WINDOW_MS=15000; // accidental-duplicate guard only: exact repeats are allowed again after 15s
 const sentEnquiryKeys=new Map(); // enquiry key -> timestamp (ms) of last successful send, per account; cleared on logout
 let creatorsError='';
+let pendingDiscuss=null; // guest Discuss Project intent, resumed after Client login
+try{pendingDiscuss=JSON.parse(sessionStorage.getItem('wach_pending_discuss')||'null')}catch{}
+function setPendingDiscuss(v){pendingDiscuss=v;try{v?sessionStorage.setItem('wach_pending_discuss',JSON.stringify(v)):sessionStorage.removeItem('wach_pending_discuss')}catch{}}
+async function resumePendingDiscuss(){
+ if(!pendingDiscuss||!state.user)return false;
+ const d=pendingDiscuss;setPendingDiscuss(null);
+ if(isClient()){openDiscuss(d.id,d.name);return true;}
+ show('home');$('feedMsg').textContent='Project discussions are initiated by client accounts. Sign in with a Client account to discuss a project with '+d.name+'.';
+ return true;
+}
 const errText=e=>(e&&e.message)?e.message:'Network error — please check your connection and try again.';
 function syncCreatorNames(){ // keep work cards in step with the freshest known profile names
   const names=new Map(state.creators.map(c=>[c.id,c.name]));
@@ -171,6 +201,13 @@ function show(view){
   }
   document.querySelectorAll('.view').forEach(v=>v.hidden=true);
   $('view-'+view).hidden=false;window.scrollTo(0,0);
+  const titles={home:SEO_DEFAULT.title,creators:'Creators — We Are Creators',enquiries:'Project Enquiries — We Are Creators',
+   safestart:'SafeStart Demo — We Are Creators',publish:'Publish Work — We Are Creators',signin:'Sign In — We Are Creators',
+   register:'Create Account — We Are Creators',recovery:'Reset Password — We Are Creators',settings:'Settings — We Are Creators',
+   builder:'Portfolio Builder — We Are Creators',earnings:'Earnings — We Are Creators',about:'About — We Are Creators',
+   terms:'Terms & Conditions — We Are Creators',privacy:'Privacy Policy — We Are Creators',feedback:'Give Feedback — We Are Creators',
+   discuss:'Discuss Project — We Are Creators'};
+  if(titles[view])document.title=titles[view];
   if(view==='enquiries')loadEnquiries();
   if(view==='settings')fillSettings();
   if(view==='builder')fillBuilder();
@@ -246,7 +283,7 @@ async function signIn(){
     const {error}=await sb.auth.signInWithPassword({email,password:pass});
     if(error){msg.textContent=error.message;return} // no local login state on failure
     isRecoverySession=false;$('si-pass').value='';
-    await refreshAuth();show('home');
+    await refreshAuth();if(!await resumePendingDiscuss())show('home');
   }catch(e){msg.textContent='Sign-in failed: '+errText(e);}
   finally{$('siBtn').disabled=false;}
 }
@@ -268,7 +305,7 @@ async function register(){
         if(again&&!re)pe=null;
       }
       if(pe){msg.textContent='Account created but profile failed: '+pe.message;return}
-      $('rg-pass').value='';await refreshAuth();show('home');
+      $('rg-pass').value='';await refreshAuth();if(!await resumePendingDiscuss())show('home');
     }else msg.textContent='Account created as '+state.role+'. Check your email to confirm — your name and role are preserved — then sign in.';
   }catch(e){msg.textContent='Registration failed: '+errText(e);}
   finally{$('rgBtn').disabled=false;}
@@ -311,7 +348,7 @@ function clearDrafts(){ // private drafts never survive logout; public works/cre
   enquiryInFlight=false;publishInFlight=false;isRecoverySession=false;
   renderFeed();
 }
-function clearLocalAuth(){state.user=null;state.profile=null;state.profileError='';clearDrafts();try{localStorage.removeItem('wach_intended_role');Object.keys(localStorage).filter(k=>/^sb-xeipjbfdqdfwfnjoueur-auth-token/.test(k)).forEach(k=>localStorage.removeItem(k))}catch{}renderAuth()}
+function clearLocalAuth(){setPendingDiscuss(null);state.user=null;state.profile=null;state.profileError='';clearDrafts();try{localStorage.removeItem('wach_intended_role');Object.keys(localStorage).filter(k=>/^sb-xeipjbfdqdfwfnjoueur-auth-token/.test(k)).forEach(k=>localStorage.removeItem(k))}catch{}renderAuth()}
 async function attemptSignOut(){
   try{const {error}=await sb.auth.signOut();return error||null}
   catch(e){return e instanceof Error?e:new Error(String(e))}
@@ -414,28 +451,76 @@ async function loadCreators(){
   try{
     const {data,error}=await sb.from('public_profiles').select('*').eq('role','Creator').order('created_at',{ascending:false});
     if(error)throw error;
-    state.creators=data||[];creatorsError='';syncCreatorNames();
+    state.creators=data||[];creatorsError='';syncCreatorNames();renderFeed();
   }catch(e){creatorsError='Could not load creators: '+errText(e);$('feedMsg').textContent=creatorsError;}
+}
+/* Search matches work AND creators: title/about/contribution/credits plus the
+   creator's name, @username, headline, skills, category, city and languages.
+   Multi-word queries require every word; common role synonyms match too
+   (e.g. "editor" finds "Video Editing" work and an "editor" headline). */
+const SEARCH_SYNONYMS={editor:['editing','edit'],editing:['editor','edit'],edit:['editor','editing'],
+ designer:['design'],design:['designer'],photographer:['photography','photo'],photography:['photographer','photo'],
+ animator:['animation'],animation:['animator'],illustrator:['illustration'],illustration:['illustrator'],
+ musician:['music'],music:['musician'],singer:['singing','song'],singing:['singer','song'],
+ writer:['writing','script'],writing:['writer','script'],director:['direction'],direction:['director'],
+ producer:['production'],production:['producer'],colour:['color'],color:['colour'],
+ film:['films','movie'],films:['film','movie'],movie:['film','films'],video:['videos'],videos:['video'],
+ senior:['senoir'],senoir:['senior'],thumbnail:['thumbnails'],thumbnails:['thumbnail']};
+const searchText=x=>String(x??'').toLowerCase().replace(/[@_]+/g,' ');
+function searchMatch(haystack,query){
+  const hay=' '+searchText(haystack)+' ';
+  const tokens=searchText(query).split(/[^a-z0-9]+/).filter(Boolean);
+  return tokens.length>0&&tokens.every(t=>[t,...(SEARCH_SYNONYMS[t]||[])].some(a=>hay.includes(a)));
+}
+function creatorHaystack(c){
+  return [c&&c.name,c&&c.username,c&&c.headline,c&&c.skills,c&&c.about,c&&c.category,
+    c&&c.show_city?c.city:'',c&&c.languages].filter(Boolean).join(' ');
+}
+function workHaystack(w){
+  const c=state.creators.find(x=>x.id===w.creator_id);
+  return [w.title,w.creator_name,w.category,w.about,w.contribution,w.credits,creatorHaystack(c)]
+    .filter(Boolean).join(' ');
+}
+function matchedCreators(){
+  return state.query?state.creators.filter(c=>searchMatch(creatorHaystack(c),state.query)):[];
 }
 function filteredWorks(){
   return state.works.filter(w=>
     (state.cat==='All Work'||w.category===state.cat)&&
-    (!state.query||(w.title+' '+w.creator_name+' '+w.category).toLowerCase().includes(state.query)));
+    (!state.query||searchMatch(workHaystack(w),state.query)));
+}
+function creatorCardHtml(c){
+  return `<button class="card" data-creator="${esc(c.id)}"><div class="info"><div class="tag">${esc(c.category||'Creator')}</div>
+    <h3>${esc(c.name)}</h3><p class="muted">${c.username?'@'+esc(c.username)+' · ':''}${c.headline?esc(c.headline)+' · ':''}${c.skills?esc(c.skills)+' · ':''}${c.show_city?esc(c.city||''):''}${c.available?' · ● Available':''}</p></div></button>`;
 }
 function cardHtml(w){
   const thumb=esc(safeThumbUrl(w.thumb)||safeThumbUrl(thumbFor(w.link||'')));
+  const vimeo=!thumb&&/vimeo\.com\/(?:video\/)?\d+/.test(w.link||'')?esc(w.link):'';
   return `<button class="card" data-work="${esc(w.id)}">
-    <div class="thumb" ${thumb?`style="background-image:url('${thumb}')`:''}></div>
+    <div class="thumb${thumb?' has-thumb':''}" ${thumb?`style="background-image:url('${thumb}')`:''}${vimeo?` data-vimeo-thumb="${vimeo}"`:''}><span class="thumb-ph" aria-hidden="true">✦ ${esc(w.category||'Creative Work')}</span></div>
     <div class="info"><div class="tag">${esc(w.category)}</div><h3>${esc(w.title)}</h3>
     <p class="muted">${esc(w.creator_name)}${w.available?' · <span style="color:#C8F539">● Available</span>':''}</p></div></button>`;
 }
+function hydrateThumbs(root){ // Vimeo thumbnails need oEmbed; placeholder stays if unavailable
+ (root||document).querySelectorAll('[data-vimeo-thumb]').forEach(el=>{
+  const url=el.dataset.vimeoThumb;el.removeAttribute('data-vimeo-thumb');
+  fetch('https://vimeo.com/api/oembed.json?url='+encodeURIComponent(url))
+   .then(r=>r.ok?r.json():null).then(d=>{const t=d&&safeThumbUrl(d.thumbnail_url);
+     if(t)el.style.backgroundImage="url('"+t+"')";}).catch(()=>{});});}
 function renderFeed(){
   const list=filteredWorks();
-  $('feedMsg').textContent=list.length?list.length+' work(s)':'No work found here yet. Try another category or search.';
-  $('grid').innerHTML=list.map(cardHtml).join('');
+  const creators=matchedCreators(); // searching a name/@username/skill finds the creator even with no work yet
+  $('feedMsg').textContent=state.query
+    ?(creators.length||list.length
+      ?creators.length+' creator(s) · '+list.length+' work(s) for “'+state.query+'”'
+      :'No creator or work found for “'+state.query+'”. Try a name, @username, skill or work title.')
+    :(list.length?list.length+' work(s)':'No work found here yet. Try another category or search.');
+  $('grid').innerHTML=creators.map(creatorCardHtml).join('')+list.map(cardHtml).join('');
   $('grid').querySelectorAll('[data-work]').forEach(el=>el.onclick=()=>openWork(el.dataset.work));
+  $('grid').querySelectorAll('[data-creator]').forEach(el=>el.onclick=()=>openProfile(el.dataset.creator));
+  hydrateThumbs($('grid'));
 }
-async function openWork(id){
+async function openWork(id,origin){
   let w=state.works.find(x=>String(x.id)===String(id));
   try{ // fresh row so title/creator_name/available are never stale
     const {data,error}=await sb.from('public_works').select('*').eq('id',id).maybeSingle();
@@ -448,7 +533,7 @@ async function openWork(id){
   }catch(e){if(!w){alert('Could not load this work: '+errText(e));return}} // fall back to cached copy on network failure
   if(!w)return;
   const embed=embedFor(w.link||''),own=state.user&&state.user.id===w.creator_id;
-  $('view-work').innerHTML=`<button class="link" data-nav="home">← Back</button>
+  $('view-work').innerHTML=`<button class="link" id="wBack">← Back</button>
    <h2>${esc(w.title)}</h2>
    ${embed?`<iframe class="embed" src="${esc(embed)}" allowfullscreen title="Work player"></iframe>`:'<p class="muted">Preview unavailable for this link.</p>'}
    <p class="muted">${esc(w.about||'')}</p>
@@ -459,10 +544,17 @@ async function openWork(id){
    ${own?'<button class="btn ghost" id="wEdit">Edit Title</button><button class="btn ghost" id="wDelete">Delete Work</button>'
         :(!state.profile||isClient())?'<button class="btn primary" id="wDiscuss">Discuss Project</button>'
         :'<p class="muted">Project discussions are initiated by client accounts.</p>'}`;
-  show('work');bindNav($('view-work'));
+  show('work');bindNav($('view-work'));document.title=w.title+' — We Are Creators';hydrateThumbs($('view-work'));
+  $('wBack').onclick=()=>{ // return to where the visitor came from
+    if(origin&&origin.username)openPortfolioByUsername(origin.username);
+    else if(origin&&origin.profileId)openProfile(origin.profileId);
+    else show('home');};
   $('wProfile').onclick=()=>openProfile(w.creator_id);
   if(own){$('wDelete').onclick=()=>deleteWork(w.id);$('wEdit').onclick=()=>editWork(w);}
-  else if($('wDiscuss'))$('wDiscuss').onclick=()=>openDiscuss(w.creator_id,w.creator_name);
+  else if($('wDiscuss'))$('wDiscuss').onclick=()=>{if(isClient())openDiscuss(w.creator_id,w.creator_name);
+    else{setPendingDiscuss({id:w.creator_id,name:w.creator_name});state.role='Client';
+     document.querySelectorAll('.role').forEach(r=>r.classList.toggle('active',r.dataset.role==='Client'));
+     show('signin');$('si-msg').textContent='Sign in with a Client account to discuss a project with '+w.creator_name+'.';}};
 }
 async function publish(){
   if(publishInFlight)return; // in-flight guard only: a genuine repeat after success is allowed
@@ -553,8 +645,11 @@ async function openProfile(creatorId){
    ${own?'<button class="btn ghost" data-nav="settings">Edit Profile / Settings</button>':''}
    ${client?'':`<h3>Portfolio</h3>${worksError?'<p class="muted">Could not refresh this portfolio: '+esc(worksError)+' Showing the last loaded work.</p>':''}<div class="grid">${mine.length?mine.map(cardHtml).join(''):'<p class="muted">No work published yet.</p>'}</div>`}`;
   show('profile');bindNav($('view-profile'));
-  $('view-profile').querySelectorAll('[data-work]').forEach(el=>el.onclick=()=>openWork(el.dataset.work));
-  const d=$('pDiscuss');if(d)d.onclick=()=>openDiscuss(p.id,p.name);
+  $('view-profile').querySelectorAll('[data-work]').forEach(el=>el.onclick=()=>openWork(el.dataset.work,{profileId:p.id}));hydrateThumbs($('view-profile'));
+  const d=$('pDiscuss');if(d)d.onclick=()=>{if(isClient())openDiscuss(p.id,p.name);
+    else{setPendingDiscuss({id:p.id,name:p.name});state.role='Client';
+     document.querySelectorAll('.role').forEach(r=>r.classList.toggle('active',r.dataset.role==='Client'));
+     show('signin');$('si-msg').textContent='Sign in with a Client account to discuss a project with '+p.name+'.';}};
   const site=$('pSite');if(site)site.onclick=()=>openPortfolioByUsername(p.username);
   const sh=$('pShare');if(sh)sh.onclick=async()=>{const url=profileShareUrl(p.username);
     try{await navigator.clipboard.writeText(url);sh.textContent='Link Copied ✓';}
@@ -563,7 +658,17 @@ async function openProfile(creatorId){
 async function openPortfolioByUsername(raw){ // Phase 2B: personal portfolio website, public ?u=username
   const u=normalizeUsername(raw);
   const box=$('view-portfolio');
-  const fail=msg=>{document.body.classList.remove('pf-light');document.body.classList.add('portfolio-mode');box.innerHTML='<div class="pf-hero"><p class="tag">We Are Creators</p><h1>Portfolio not found</h1><p class="muted">'+esc(msg)+'</p><button class="btn primary" data-nav="home">Explore Creators</button></div>';show('portfolio');document.body.classList.add('portfolio-mode');bindNav(box);return false;};
+  const fail=(msg,network)=>{document.body.classList.remove('pf-light');document.body.classList.add('portfolio-mode');
+   const url=location.origin+location.pathname;
+   setSeo({title:network?'Portfolio unavailable — We Are Creators':'Portfolio not found — We Are Creators',
+    desc:'This portfolio is unavailable on We Are Creators.',url,image:url+'logo.png',
+    robots:'noindex,nofollow',type:'website',
+    jsonld:{'@context':'https://schema.org','@type':'WebSite',name:'We Are Creators Hub',url}});
+   box.innerHTML='<div class="pf-hero"><p class="tag">We Are Creators</p><h1>'+(network?'Could not load this portfolio':'Portfolio not found')+'</h1><p class="muted">'+esc(msg)+'</p>'
+    +(network?'<button class="btn primary" id="pfRetry">Try Again</button> ':'')
+    +'<button class="btn ghost" data-nav="home">Explore Creators</button></div>';
+   show('portfolio');document.body.classList.add('portfolio-mode');bindNav(box);
+   const rt=$('pfRetry');if(rt)rt.onclick=()=>openPortfolioByUsername(u);return false;};
   if(!u||usernameProblem(u))return fail('This portfolio address is not valid.');
   let p,mine=[],worksError='';
   try{
@@ -572,12 +677,13 @@ async function openPortfolioByUsername(raw){ // Phase 2B: personal portfolio web
     p=data;
     if(p){const {data:ws,error:we}=await sb.from('public_works').select('*').eq('creator_id',p.id).order('created_at',{ascending:false});
       if(we)worksError=we.message;else mine=(ws||[]).map(w=>({...w,creator_name:p.name}));}
-  }catch(e){return fail('Could not load this portfolio: '+errText(e));}
+  }catch(e){return fail('This looks like a network or database problem, not an empty portfolio: '+errText(e),true);}
   if(!p)return fail('No creator found for @'+u+'.');
   renderPortfolio(p,mine,worksError,pfConfig(p.portfolio_published),false);
   return true;
 }
 function renderPortfolio(p,mine,worksError,cfg,isPreview){ // 2B/2C page + 2D sections
+  if(cfg.appearance)p={...p,...cfg.appearance}; // draft appearance in preview; published appearance when live
   const box=$('view-portfolio');const S=cfg.sections;
   const seoTitle=(cfg.seo&&cfg.seo.title)||(p.name+(p.headline?' — '+p.headline:'')+' | We Are Creators');
   const seoDesc=((cfg.seo&&cfg.seo.desc)||p.about||((p.headline||'Creator')+' — selected works on We Are Creators. Discuss Project directly.')).slice(0,160);
@@ -586,6 +692,7 @@ function renderPortfolio(p,mine,worksError,cfg,isPreview){ // 2B/2C page + 2D se
   if(isPreview)setSeo({title:'Draft preview — '+p.name,desc:seoDesc,url:seoUrl,image:seoImg,
     robots:'noindex,nofollow',type:'profile',jsonld:{'@context':'https://schema.org','@type':'Person',name:p.name,url:seoUrl}});
   else setSeo({title:seoTitle.slice(0,70),desc:seoDesc,url:seoUrl,image:seoImg,
+    robots:(isStagingHost()||p.username==='dummycreator')?'noindex,nofollow':'index,follow',
     largeImage:!!safeImageUrl(p.cover_url),type:'profile',
     jsonld:{'@context':'https://schema.org','@type':'Person',name:p.name,url:seoUrl,
      description:seoDesc,image:seoImg,
@@ -594,10 +701,10 @@ function renderPortfolio(p,mine,worksError,cfg,isPreview){ // 2B/2C page + 2D se
      ...(p.show_city&&p.city?{address:{'@type':'PostalAddress',addressLocality:p.city}}:{})}});
   const own=state.user&&state.user.id===p.id;
   const cats=['All Work',...new Set(mine.map(w=>w.category).filter(Boolean))];
-  const discussBtn=!S.discuss.on?''
-    :own?'<button class="btn ghost" data-nav="builder">Portfolio Builder</button><button class="btn ghost" data-nav="settings">Edit Profile / Settings</button>'
-    :isClient()?'<button class="btn primary" id="pfDiscuss">Discuss Project</button>'
-    :!state.profile?'<button class="btn primary" id="pfDiscuss">Discuss Project</button>'
+  const ownerBtns=own?'<button class="btn ghost" data-nav="builder">Portfolio Builder</button><button class="btn ghost" data-nav="settings">Edit Profile / Settings</button>':'';
+  const discussBtn=own?ownerBtns
+    :!S.discuss.on?''
+    :isClient()||!state.profile?'<button class="btn primary pf-discuss-btn">Discuss Project</button>'
     :'<span class="muted">Project discussions are initiated by client accounts.</span>';
   const cover=safeImageUrl(p.cover_url),logo=safeImageUrl(p.logo_url);
   const workSec=S.featured.on?`<div class="pf-sec" id="pf-work"><h2>Selected <em>works</em></h2>
@@ -626,7 +733,8 @@ function renderPortfolio(p,mine,worksError,cfg,isPreview){ // 2B/2C page + 2D se
     return label&&url?'<a class="chip" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+'</a>':'';}).filter(Boolean):[];
   const socialSec=socialLinks.length?'<div class="pf-sec"><h2>Connect</h2><div class="chips">'+socialLinks.join('')+'</div></div>':'';
   const shareText=encodeURIComponent(seoTitle),shareUrlEnc=encodeURIComponent(seoUrl);
-  const shareRow='<button class="btn ghost" id="pfShare">Copy Portfolio Link</button> '
+  const shareRow=isPreview?'<span class="muted">Sharing is disabled in draft preview — publish to share your website.</span>'
+   :'<button class="btn ghost" id="pfShare">Copy Portfolio Link</button> '
    +'<button class="btn ghost" id="pfNativeShare">Share</button> '
    +'<a class="chip" target="_blank" rel="noopener noreferrer" href="https://wa.me/?text='+shareText+'%20'+shareUrlEnc+'">WhatsApp</a> '
    +'<a class="chip" target="_blank" rel="noopener noreferrer" href="https://www.linkedin.com/sharing/share-offsite/?url='+shareUrlEnc+'">LinkedIn</a> '
@@ -638,8 +746,8 @@ function renderPortfolio(p,mine,worksError,cfg,isPreview){ // 2B/2C page + 2D se
     :'<p>'+discussBtn+' '+shareRow+'</p>';
   box.innerHTML=`<div class="${pfWrapClass(p)}" style="${pfWrapStyle(p)}"><div class="pf-inner">
    ${isPreview?'<div class="pf-preview-bar"><b>Draft preview — only you can see this.</b> <button class="btn ghost" data-nav="builder">Back to Builder</button></div>':''}
-   <div class="pf-nav"><b>${logo?'<img class="pf-logo" src="'+esc(logo)+'" alt="" referrerpolicy="no-referrer">':''}${esc(p.name)}</b><nav>${S.featured.on?'<a class="link" href="#pf-work">Work</a>':''}${S.about.on?'<a class="link" href="#pf-about">About</a>':''}${discussBtn}</nav></div>
-   ${cover?'<img class="pf-cover" src="'+esc(cover)+'" alt="" referrerpolicy="no-referrer">':''}
+   <div class="pf-nav"><b>${logo?'<img class="pf-logo" src="'+esc(logo)+'" alt="" referrerpolicy="no-referrer" onerror="this.remove()">':''}${esc(p.name)}</b><nav>${S.featured.on?'<a class="link" href="#pf-work">Work</a>':''}${S.about.on?'<a class="link" href="#pf-about">About</a>':''}${discussBtn}</nav></div>
+   ${cover?'<img class="pf-cover" src="'+esc(cover)+'" alt="" referrerpolicy="no-referrer" onerror="this.remove()">':''}
    ${heroSec}
    ${pfSectionsOf(p)==='about-work'?aboutSec+workSec:workSec+aboutSec}
    ${collectionsSec}${skillsSec}${textSec('services','Services')}${textSec('experience','Experience')}
@@ -651,13 +759,14 @@ function renderPortfolio(p,mine,worksError,cfg,isPreview){ // 2B/2C page + 2D se
   if(S.featured.on){
     const renderWorks=cat=>{const list=cat==='All Work'?mine:mine.filter(w=>w.category===cat);
       $('pfGrid').innerHTML=list.length?list.map(cardHtml).join(''):'<p class="muted">No work published yet.</p>';
-      $('pfGrid').querySelectorAll('[data-work]').forEach(el=>el.onclick=()=>openWork(el.dataset.work));};
+      $('pfGrid').querySelectorAll('[data-work]').forEach(el=>el.onclick=()=>openWork(el.dataset.work,{username:p.username}));hydrateThumbs($('pfGrid'));};
     renderWorks('All Work');
     box.querySelectorAll('[data-pfcat]').forEach(el=>el.onclick=()=>{box.querySelectorAll('[data-pfcat]').forEach(c=>c.classList.toggle('active',c===el));renderWorks(el.dataset.pfcat);});
   }
-  box.querySelectorAll('.pf-sec .grid [data-work]').forEach(el=>{if(!el.onclick)el.onclick=()=>openWork(el.dataset.work);});
-  box.querySelectorAll('#pfDiscuss').forEach(d=>d.onclick=()=>{
+  box.querySelectorAll('.pf-sec .grid [data-work]').forEach(el=>{if(!el.onclick)el.onclick=()=>openWork(el.dataset.work,{username:p.username});});hydrateThumbs(box);
+  box.querySelectorAll('.pf-discuss-btn').forEach(d=>d.onclick=()=>{
     if(isClient()){openDiscuss(p.id,p.name);return;}
+    setPendingDiscuss({id:p.id,name:p.name});
     state.role='Client';document.querySelectorAll('.role').forEach(r=>r.classList.toggle('active',r.dataset.role==='Client'));
     show('signin');$('si-msg').textContent='Sign in with a Client account to discuss a project with '+p.name+'.';});
   const sh=$('pfShare');if(sh)sh.onclick=async()=>{const url=profileShareUrl(p.username);
@@ -668,9 +777,7 @@ function renderPortfolio(p,mine,worksError,cfg,isPreview){ // 2B/2C page + 2D se
 }
 async function openProfileByUsername(raw){return openPortfolioByUsername(raw);}
 function renderCreators(){
-  $('creatorList').innerHTML=(creatorsError?'<p class="muted">'+esc(creatorsError)+'</p>':'')+(state.creators.length?state.creators.map(c=>
-   `<button class="card" data-creator="${esc(c.id)}"><div class="info"><div class="tag">${esc(c.category||'Creator')}</div>
-    <h3>${esc(c.name)}</h3><p class="muted">${c.username?'@'+esc(c.username)+' · ':''}${c.headline?esc(c.headline)+' · ':''}${c.show_city?esc(c.city||''):''}${c.available?' · ● Available':''}</p></div></button>`).join('')
+  $('creatorList').innerHTML=(creatorsError?'<p class="muted">'+esc(creatorsError)+'</p>':'')+(state.creators.length?state.creators.map(creatorCardHtml).join('')
    :'<p class="muted">First creators are joining soon.</p>');
   $('creatorList').querySelectorAll('[data-creator]').forEach(el=>el.onclick=()=>openProfile(el.dataset.creator));
 }
@@ -764,7 +871,8 @@ function fillSettings(){
   $('st-phone').value=p.phone||'';$('st-about').value=p.about||'';$('st-lang').value=p.languages||'';
   $('st-rate').value=p.rate||'';$('st-available').checked=!!p.available;
   const themeBox=$('st-theme-box');if(themeBox){themeBox.hidden=isClient;themeBox.style.display=isClient?'none':'';}
-  if(!isClient)fillThemeSettings(p);
+  if(!isClient){const dc=pfConfig(p.portfolio_draft||p.portfolio_published);
+   fillThemeSettings(dc.appearance?{...p,...dc.appearance}:p);}
   $('st-showcity').checked=p.show_city!==false;$('st-showrates').checked=p.show_rates!==false;
 }
 
@@ -781,6 +889,8 @@ function renderThemePreview(){
   const d=themeDraft(),p={...state.profile,...d};
   box.innerHTML='<div class="'+pfWrapClass(p)+' pf-preview" style="'+pfWrapStyle(p)+'">'
    +'<p class="tag">@'+esc(p.username||'username')+'</p><h3>'+esc(p.name||'Your name')+'</h3>'
+   +(safeImageUrl(p.cover_url)?'<img class="pf-cover" src="'+esc(safeImageUrl(p.cover_url))+'" alt="" referrerpolicy="no-referrer" onerror="this.remove()">':'')
+   +(safeImageUrl(p.logo_url)?'<img class="pf-logo" src="'+esc(safeImageUrl(p.logo_url))+'" alt="" referrerpolicy="no-referrer" onerror="this.remove()">':'')
    +(p.headline?'<p><b>'+esc(p.headline)+'</b></p>':'')
    +'<p><button class="btn primary" type="button">Discuss Project</button> '
    +'<span class="chip active">'+esc(PF_THEMES[pfThemeOf(p)].label)+' · Free</span></p></div>';
@@ -810,6 +920,7 @@ async function saveSettings(){
   if(!requireAuth())return;
   const client=state.profile&&state.profile.role==='Client';
   // Hidden fields preserve existing values; only visible role fields are edited.
+  const draftTheme=client?null:themeDraft();
   const patch=client
     ?{name:$('st-name').value.trim(),company:$('st-company').value.trim(),city:$('st-city').value.trim(),
       phone:$('st-phone').value.trim(),about:$('st-about').value.trim()}
@@ -817,15 +928,18 @@ async function saveSettings(){
       headline:$('st-headline').value.trim(),skills:$('st-skills').value.trim(),about:$('st-about').value.trim(),
       city:$('st-city').value.trim(),languages:$('st-lang').value.trim(),
       rate:$('st-rate').value.trim(),available:$('st-available').checked,
-      show_city:$('st-showcity').checked,show_rates:$('st-showrates').checked,...themeDraft()};
+      show_city:$('st-showcity').checked,show_rates:$('st-showrates').checked};
+  if(!client){ // appearance joins Draft → Preview → Publish; live look preserved until Publish
+    const cfg=pfConfig(state.profile.portfolio_draft||state.profile.portfolio_published);
+    cfg.appearance=draftTheme;patch.portfolio_draft=cfg;}
   if(!patch.name){$('st-msg').textContent='Name required.';return}
   if(!client){
     if(state.profile.username&&!patch.username){$('st-msg').textContent='Your username cannot be removed. You can change it to another available username.';return}
     const up=usernameProblem(patch.username||'');if(up){$('st-msg').textContent=up;return}
     if(patch.headline.length>120){$('st-msg').textContent='Headline must be 120 characters or less.';return}
     if(patch.skills.length>300){$('st-msg').textContent='Skills must be 300 characters or less.';return}
-    if(patch.cover_url&&!safeImageUrl(patch.cover_url)){$('st-msg').textContent='Cover image must be a valid https URL.';return}
-    if(patch.logo_url&&!safeImageUrl(patch.logo_url)){$('st-msg').textContent='Logo image must be a valid https URL.';return}
+    if(draftTheme.cover_url&&!safeImageUrl(draftTheme.cover_url)){$('st-msg').textContent='Cover image must be a valid https URL.';return}
+    if(draftTheme.logo_url&&!safeImageUrl(draftTheme.logo_url)){$('st-msg').textContent='Logo image must be a valid https URL.';return}
   }
   $('stBtn').disabled=true;$('st-msg').textContent='Saving…';
   if(!client&&patch.username&&patch.username!==state.profile.username
@@ -833,13 +947,15 @@ async function saveSettings(){
     $('stBtn').disabled=false;$('st-msg').textContent='That username is already taken. Please choose another.';return;
   }
   let fields=Object.keys(patch),themeDeferred=false;
-  const matches=row=>!!row&&fields.every(f=>(row[f]??'')===(patch[f]??'')||String(row[f]??'')===String(patch[f]??''));
+  const matches=row=>!!row&&fields.every(f=>f==='portfolio_draft'
+    ?JSON.stringify(pfConfig(row[f]))===JSON.stringify(pfConfig(patch[f]))
+    :(row[f]??'')===(patch[f]??'')||String(row[f]??'')===String(patch[f]??''));
   try{
     let {data:rows,error}=await sb.from('profiles').update(patch).eq('id',state.user.id)
       .select('id,'+fields.join(','));
-    if(error&&!client&&/theme|cover_url|logo_url|column|schema cache/i.test(error.message)){
-      // Theme columns not migrated yet: Phase 1/2A settings must still save.
-      const base={...patch};['theme','theme_mode','theme_accent','theme_font','theme_layout','theme_sections','cover_url','logo_url'].forEach(k=>delete base[k]);
+    if(error&&!client&&/portfolio_draft|column|schema cache/i.test(error.message)){
+      // Builder columns not migrated yet: Phase 1/2A settings must still save.
+      const base={...patch};delete base.portfolio_draft;
       fields=Object.keys(base);themeDeferred=true;
       ({data:rows,error}=await sb.from('profiles').update(base).eq('id',state.user.id).select('id,'+fields.join(',')));
     }
@@ -856,7 +972,7 @@ async function saveSettings(){
     }catch(e){we=e;}
     await refreshAuth();await loadCreators();await loadWorks();syncCreatorNames();
     const ok=matches(state.profile);
-    $('st-msg').textContent=ok?('Settings saved ✓'+(themeDeferred?' Theme choices will apply once the theme update is live.':'')+(we?' (work cards will sync on next publish: '+errText(we)+')':'')):'Saved, but verification did not match — please reopen Settings and check every field.';
+    $('st-msg').textContent=ok?('Settings saved ✓'+(!client&&!themeDeferred?' Theme saved to your portfolio draft — Publish in Portfolio Builder to make it live.':'')+(themeDeferred?' Theme choices will apply once the builder update is live.':'')+(we?' (work cards will sync on next publish: '+errText(we)+')':'')):'Saved, but verification did not match — please reopen Settings and check every field.';
   }catch(e){$('st-msg').textContent='Save failed: '+errText(e);}
   finally{$('stBtn').disabled=false;}
 }
@@ -868,7 +984,7 @@ const BD_FIELDS={hero:['bd-hero-title','bd-hero-sub'],about:['bd-about-text'],
 let builderUnsavedSnapshot=null; // exact form state, so Preview → Back never loses unsaved edits
 let builderReturnFromPreview=false;
 function snapshotBuilderForm(){
-  builderUnsavedSnapshot=[...document.querySelectorAll('#view-builder input,#view-builder textarea')]
+  builderUnsavedSnapshot=[...document.querySelectorAll('#view-builder input,#view-builder textarea,#view-builder select')]
     .map(el=>[el.id,el.type==='checkbox'?el.checked:el.value]);
 }
 function restoreBuilderForm(){
@@ -879,7 +995,7 @@ function restoreBuilderForm(){
 }
 function clearBuilderFields(){
   builderUnsavedSnapshot=null;builderReturnFromPreview=false;
-  document.querySelectorAll('#view-builder input,#view-builder textarea').forEach(el=>{
+  document.querySelectorAll('#view-builder input,#view-builder textarea,#view-builder select').forEach(el=>{
     if(el.type==='checkbox')el.checked=false;else el.value='';});
   ['bd-status','bd-msg'].forEach(id=>{const el=$(id);if(el)el.textContent='';});
 }
@@ -902,6 +1018,16 @@ function fillBuilder(){
   $('bd-resume-url').value=cfg.sections.resume.url;
   $('bd-social-text').value=cfg.sections.social.text;
   $('bd-seo-title').value=cfg.seo.title;$('bd-seo-desc').value=cfg.seo.desc;
+  const ap=cfg.appearance||{theme:pfThemeOf(state.profile),theme_mode:state.profile.theme_mode||null,
+   theme_accent:state.profile.theme_accent||null,theme_font:state.profile.theme_font||null,
+   theme_layout:pfLayoutOf(state.profile),theme_sections:pfSectionsOf(state.profile),
+   cover_url:state.profile.cover_url||null,logo_url:state.profile.logo_url||null};
+  $('bd-theme').value=ap.theme;$('bd-theme-mode').value=ap.theme_mode||'';
+  $('bd-accent-custom').checked=!!ap.theme_accent;
+  if(ap.theme_accent)$('bd-theme-accent').value=ap.theme_accent;
+  $('bd-theme-font').value=ap.theme_font||'';$('bd-theme-layout').value=ap.theme_layout;
+  $('bd-theme-sections').value=ap.theme_sections;
+  $('bd-cover-url').value=ap.cover_url||'';$('bd-logo-url').value=ap.logo_url||'';
   const pub=state.profile.portfolio_published,draft=state.profile.portfolio_draft;
   const unpublished=draft&&JSON.stringify(pfConfig(draft))!==JSON.stringify(pfConfig(pub));
   status.textContent=pub?('Published website is live'+(state.profile.portfolio_published_at?' (last published '+new Date(state.profile.portfolio_published_at).toLocaleString()+')':'')+'.'+(unpublished?' You have unpublished draft changes.':''))
@@ -925,6 +1051,15 @@ function builderConfig(){ // read + validate form; returns config or null with m
   cfg.sections.testimonials.text=$('bd-testimonials-text').value.trim();
   cfg.sections.resume.url=$('bd-resume-url').value.trim();
   cfg.sections.social.text=$('bd-social-text').value.trim();
+  cfg.appearance={theme:$('bd-theme').value,theme_mode:$('bd-theme-mode').value||null,
+   theme_accent:$('bd-accent-custom').checked?$('bd-theme-accent').value:null,
+   theme_font:$('bd-theme-font').value||null,theme_layout:$('bd-theme-layout').value,
+   theme_sections:$('bd-theme-sections').value,
+   cover_url:$('bd-cover-url').value.trim()||null,logo_url:$('bd-logo-url').value.trim()||null};
+  if(cfg.appearance.cover_url&&!safeImageUrl(cfg.appearance.cover_url)){
+    $('bd-msg').textContent='Cover image must be a valid https URL.';return null;}
+  if(cfg.appearance.logo_url&&!safeImageUrl(cfg.appearance.logo_url)){
+    $('bd-msg').textContent='Logo image must be a valid https URL.';return null;}
   cfg.seo.title=$('bd-seo-title').value.trim().slice(0,70);
   cfg.seo.desc=$('bd-seo-desc').value.trim().slice(0,160);
   if(cfg.sections.resume.on&&cfg.sections.resume.url&&!safeImageUrl(cfg.sections.resume.url)){
@@ -947,10 +1082,10 @@ async function saveBuilder(publish){
   ['bdSaveBtn','bdPreviewBtn','bdPublishBtn'].forEach(id=>$(id).disabled=true);
   $('bd-msg').textContent=publish?'Publishing…':'Saving draft…';
   try{
-    const patch=publish?{portfolio_draft:cfg,portfolio_published:cfg,portfolio_published_at:new Date().toISOString()}
-                       :{portfolio_draft:cfg};
+    const patch=publish?{portfolio_draft:cfg,portfolio_published:cfg,portfolio_published_at:new Date().toISOString(),...cfg.appearance}
+                       :{portfolio_draft:cfg}; // draft appearance never touches the live website
     const {data:rows,error}=await sb.from('profiles').update(patch).eq('id',state.user.id)
-      .select('id,portfolio_draft,portfolio_published,portfolio_published_at');
+      .select('id,portfolio_draft,portfolio_published,portfolio_published_at,theme,theme_mode,theme_accent,theme_font,theme_layout,theme_sections,cover_url,logo_url');
     if(error){$('bd-msg').textContent=(publish?'Publish':'Save')+' failed: '+error.message;return;}
     if(!rows||!rows.length){$('bd-msg').textContent='Save failed: no profile row was updated.';return;}
     const saved=publish?rows[0].portfolio_published:rows[0].portfolio_draft;
@@ -1005,7 +1140,10 @@ function init(){
     show('home');renderFeed();
   });
   $('pub-cat').innerHTML=CATS.slice(1).map(c=>`<option>${esc(c)}</option>`).join('');
-  $('search').addEventListener('input',e=>{state.query=e.target.value.trim().toLowerCase();if($('view-home').hidden)show('home');renderFeed()});
+  $('search').addEventListener('input',e=>{state.query=e.target.value.trim().toLowerCase();
+    if(state.query){state.cat='All Work'; // search is global: a selected category must not hide name/skill results
+      document.querySelectorAll('#catChips .chip').forEach(ch=>ch.classList.toggle('active',ch.dataset.cat==='All Work'));}
+    if($('view-home').hidden)show('home');renderFeed()});
   document.querySelectorAll('.role').forEach(el=>el.onclick=()=>{
     state.role=el.dataset.role;
     document.querySelectorAll('.role').forEach(r=>r.classList.toggle('active',r.dataset.role===state.role));
@@ -1036,7 +1174,7 @@ function init(){
   const bdV=$('bdPreviewBtn');if(bdV)bdV.onclick=previewBuilder;
   // Track unsaved edits continuously, so leaving and returning to the
   // Builder (not only via Preview) never silently discards them.
-  document.querySelectorAll('#view-builder input,#view-builder textarea').forEach(el=>{
+  document.querySelectorAll('#view-builder input,#view-builder textarea,#view-builder select').forEach(el=>{
     el.addEventListener('input',snapshotBuilderForm);
     el.addEventListener('change',snapshotBuilderForm);
   });
@@ -1049,6 +1187,7 @@ function init(){
   sb.auth.onAuthStateChange((event)=>{setTimeout(()=>{if(event==='PASSWORD_RECOVERY'){isRecoverySession=true;show('recovery');$('rc-msg').textContent='Set your new password below.'}if(event==='SIGNED_OUT')isRecoverySession=false;refreshAuth()},0)});
   const sharedUser=new URLSearchParams(location.search).get('u');
   checkRecoveryHash();refreshAuth().then(async()=>{await loadCreators();await loadWorks();
+    if(await resumePendingDiscuss())return;
     if(sharedUser)await openProfileByUsername(sharedUser);});
 }
 document.addEventListener('DOMContentLoaded',init);
