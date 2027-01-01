@@ -1,6 +1,23 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>We Are Creators Hub</title><link rel="icon" href="logo.png">
+<title>We Are Creators Hub — Discover Creative Work</title>
+<meta name="description" content="Discover creative work and creator portfolios. Creators are the Kings — all creator features free, no rankings, no bidding. Discuss Project directly with creators.">
+<meta name="robots" content="index,follow">
+<meta name="theme-color" content="#171717">
+<link rel="canonical" href="https://godsonvisuals.github.io/wearecreatorshub/staging/">
+<meta property="og:type" content="website"><meta property="og:site_name" content="We Are Creators">
+<meta property="og:title" content="We Are Creators Hub — Discover Creative Work">
+<meta property="og:description" content="Creator portfolios and selected works. Discuss Project directly with creators — no rankings, no bidding.">
+<meta property="og:url" content="https://godsonvisuals.github.io/wearecreatorshub/staging/">
+<meta property="og:image" content="https://godsonvisuals.github.io/wearecreatorshub/staging/logo.png">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="We Are Creators Hub — Discover Creative Work">
+<meta name="twitter:description" content="Creator portfolios and selected works. Discuss Project directly with creators.">
+<meta name="twitter:image" content="https://godsonvisuals.github.io/wearecreatorshub/staging/logo.png">
+<script type="application/ld+json" id="seo-jsonld">{"@context":"https://schema.org","@type":"WebSite","name":"We Are Creators Hub","url":"https://godsonvisuals.github.io/wearecreatorshub/staging/"}</script>
+<link rel="icon" href="logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://xeipjbfdqdfwfnjoueur.supabase.co">
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital@1&family=Manrope:wght@400;600;700;800&family=JetBrains+Mono:wght@400;700&family=Playfair+Display:wght@600;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script></head>
@@ -158,6 +175,10 @@
   <label class="check"><input type="checkbox" id="bd-social-on"> Social Links</label>
   <label>Social links (one per line: Label | https://…)<textarea id="bd-social-text" rows="3" maxlength="2000" placeholder="Instagram | https://instagram.com/you"></textarea></label>
   <label class="check"><input type="checkbox" id="bd-discuss-on"> Discuss Project button</label>
+  <h3>Sharing &amp; Search (SEO)</h3>
+  <p class="muted">How your portfolio appears when shared on WhatsApp, LinkedIn or search. Blank = your name, headline and About are used automatically. Free.</p>
+  <label>Share / search title (max 70)<input id="bd-seo-title" maxlength="70" placeholder="Your Name — Video Editor in Coimbatore"></label>
+  <label>Share / search description (max 160)<textarea id="bd-seo-desc" rows="2" maxlength="160" placeholder="Selected works, skills and how to discuss a project."></textarea></label>
   <p class="muted">Theme, colours, fonts and layout: <button class="link" data-nav="settings">Settings → Portfolio Theme</button> (free).</p>
   <button class="btn ghost" id="bdSaveBtn">Save Draft</button>
   <button class="btn ghost" id="bdPreviewBtn">Preview Draft</button>

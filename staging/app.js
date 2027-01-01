@@ -89,7 +89,7 @@ function pfDefaultConfig(){return {v:1,sections:{
  hero:{on:true,title:'',sub:''},featured:{on:true},collections:{on:false},
  about:{on:true,text:''},skills:{on:false},services:{on:false,text:''},
  experience:{on:false,text:''},credits:{on:false,text:''},testimonials:{on:false,text:''},
- resume:{on:false,url:''},social:{on:false,text:''},discuss:{on:true}}};}
+ resume:{on:false,url:''},social:{on:false,text:''},discuss:{on:true}},seo:{title:'',desc:''}};}
 function pfConfig(raw){ // whitelist/sanitise any stored config; unknown shapes -> defaults
  const cfg=pfDefaultConfig();
  if(!raw||typeof raw!=='object'||!raw.sections||typeof raw.sections!=='object')return cfg;
@@ -97,9 +97,42 @@ function pfConfig(raw){ // whitelist/sanitise any stored config; unknown shapes 
   cfg.sections[k].on=s.on===true;
   for(const f of ['title','sub','text','url'])if(f in cfg.sections[k])
    cfg.sections[k][f]=String(s[f]||'').slice(0,2000);}
+ if(raw.seo&&typeof raw.seo==='object'){ // 2E sharing/search text (published only is public)
+  cfg.seo.title=String(raw.seo.title||'').slice(0,70);
+  cfg.seo.desc=String(raw.seo.desc||'').slice(0,160);}
  return cfg;
 }
 const pfLines=t=>esc(t).replace(/\n/g,'<br>');
+/* Phase 2E sharing/SEO: per-portfolio title, description, Open Graph/Twitter
+   preview, canonical URL and Person structured data. Draft preview is noindex.
+   Note: link-preview scrapers that do not run JavaScript see the static Hub
+   defaults in index.html; per-creator previews need server rendering later. */
+const SEO_DEFAULT={title:'We Are Creators Hub — Discover Creative Work',
+ desc:'Discover creative work and creator portfolios. Creators are the Kings — all creator features free, no rankings, no bidding. Discuss Project directly with creators.'};
+function setMeta(sel,attr,val){let el=document.querySelector(sel);
+ if(!el){el=document.createElement(sel.startsWith('link')?'link':'meta');
+  const m=sel.match(/\[(\w+)="([^"]+)"\]/);if(m)el.setAttribute(m[1],m[2]);document.head.appendChild(el);}
+ el.setAttribute(attr,val);}
+function setSeo(o){
+ document.title=o.title;
+ setMeta('meta[name="description"]','content',o.desc);
+ setMeta('meta[name="robots"]','content',o.robots||'index,follow');
+ setMeta('link[rel="canonical"]','href',o.url);
+ setMeta('meta[property="og:title"]','content',o.title);
+ setMeta('meta[property="og:description"]','content',o.desc);
+ setMeta('meta[property="og:url"]','content',o.url);
+ setMeta('meta[property="og:type"]','content',o.type||'website');
+ setMeta('meta[property="og:image"]','content',o.image);
+ setMeta('meta[name="twitter:card"]','content',o.largeImage?'summary_large_image':'summary');
+ setMeta('meta[name="twitter:title"]','content',o.title);
+ setMeta('meta[name="twitter:description"]','content',o.desc);
+ setMeta('meta[name="twitter:image"]','content',o.image);
+ const ld=$('seo-jsonld');if(ld)ld.textContent=JSON.stringify(o.jsonld);
+}
+function resetSeo(){const url=location.origin+location.pathname;
+ setSeo({title:SEO_DEFAULT.title,desc:SEO_DEFAULT.desc,url,type:'website',
+  image:url+'logo.png',jsonld:{'@context':'https://schema.org','@type':'WebSite',
+  name:'We Are Creators Hub',url}});}
 
 let enquiryInFlight=false;
 let publishInFlight=false;
@@ -117,7 +150,7 @@ function syncCreatorNames(){ // keep work cards in step with the freshest known 
 
 /* ===== UI navigation ===== */
 function show(view){
-  if(view!=='portfolio')document.body.classList.remove('portfolio-mode','pf-light');
+  if(view!=='portfolio'){document.body.classList.remove('portfolio-mode','pf-light');resetSeo();}
   if(view==='builder'&&!isCreator()){ // owner-only: Creator accounts only
     const signedIn=!!state.user;
     view=signedIn?'home':'signin';
@@ -546,7 +579,19 @@ async function openPortfolioByUsername(raw){ // Phase 2B: personal portfolio web
 }
 function renderPortfolio(p,mine,worksError,cfg,isPreview){ // 2B/2C page + 2D sections
   const box=$('view-portfolio');const S=cfg.sections;
-  document.title=p.name+' — We Are Creators';
+  const seoTitle=(cfg.seo&&cfg.seo.title)||(p.name+(p.headline?' — '+p.headline:'')+' | We Are Creators');
+  const seoDesc=((cfg.seo&&cfg.seo.desc)||p.about||((p.headline||'Creator')+' — selected works on We Are Creators. Discuss Project directly.')).slice(0,160);
+  const seoUrl=p.username?profileShareUrl(p.username):location.origin+location.pathname;
+  const seoImg=safeImageUrl(p.cover_url)||safeImageUrl(p.logo_url)||(location.origin+location.pathname+'logo.png');
+  if(isPreview)setSeo({title:'Draft preview — '+p.name,desc:seoDesc,url:seoUrl,image:seoImg,
+    robots:'noindex,nofollow',type:'profile',jsonld:{'@context':'https://schema.org','@type':'Person',name:p.name,url:seoUrl}});
+  else setSeo({title:seoTitle.slice(0,70),desc:seoDesc,url:seoUrl,image:seoImg,
+    largeImage:!!safeImageUrl(p.cover_url),type:'profile',
+    jsonld:{'@context':'https://schema.org','@type':'Person',name:p.name,url:seoUrl,
+     description:seoDesc,image:seoImg,
+     ...(p.headline?{jobTitle:p.headline}:{}),
+     ...(p.skills?{knowsAbout:p.skills.split(',').map(x=>x.trim()).filter(Boolean)}:{}),
+     ...(p.show_city&&p.city?{address:{'@type':'PostalAddress',addressLocality:p.city}}:{})}});
   const own=state.user&&state.user.id===p.id;
   const cats=['All Work',...new Set(mine.map(w=>w.category).filter(Boolean))];
   const discussBtn=!S.discuss.on?''
@@ -580,11 +625,17 @@ function renderPortfolio(p,mine,worksError,cfg,isPreview){ // 2B/2C page + 2D se
     const i=l.indexOf('|');if(i<0)return '';const label=l.slice(0,i).trim(),url=safeImageUrl(l.slice(i+1).trim());
     return label&&url?'<a class="chip" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+'</a>':'';}).filter(Boolean):[];
   const socialSec=socialLinks.length?'<div class="pf-sec"><h2>Connect</h2><div class="chips">'+socialLinks.join('')+'</div></div>':'';
+  const shareText=encodeURIComponent(seoTitle),shareUrlEnc=encodeURIComponent(seoUrl);
+  const shareRow='<button class="btn ghost" id="pfShare">Copy Portfolio Link</button> '
+   +'<button class="btn ghost" id="pfNativeShare">Share</button> '
+   +'<a class="chip" target="_blank" rel="noopener noreferrer" href="https://wa.me/?text='+shareText+'%20'+shareUrlEnc+'">WhatsApp</a> '
+   +'<a class="chip" target="_blank" rel="noopener noreferrer" href="https://www.linkedin.com/sharing/share-offsite/?url='+shareUrlEnc+'">LinkedIn</a> '
+   +'<a class="chip" target="_blank" rel="noopener noreferrer" href="https://twitter.com/intent/tweet?text='+shareText+'&url='+shareUrlEnc+'">X</a>';
   const heroSec=S.hero.on?`<div class="pf-hero"><p class="tag">@${esc(p.username||'')}${p.show_city&&p.city?' · '+esc(p.city):''}${p.available?' · ● Available now':''}</p>
     <h1>${esc(S.hero.title||p.name)}</h1>${(S.hero.sub||p.headline)?'<p class="pf-head">'+esc(S.hero.sub||p.headline)+'</p>':''}
     ${p.about?'<p class="muted">'+esc(p.about)+'</p>':''}
-    <p>${discussBtn} <button class="btn ghost" id="pfShare">Copy Portfolio Link</button></p></div>`
-    :'<p>'+discussBtn+' <button class="btn ghost" id="pfShare">Copy Portfolio Link</button></p>';
+    <p>${discussBtn} ${shareRow}</p></div>`
+    :'<p>'+discussBtn+' '+shareRow+'</p>';
   box.innerHTML=`<div class="${pfWrapClass(p)}" style="${pfWrapStyle(p)}"><div class="pf-inner">
    ${isPreview?'<div class="pf-preview-bar"><b>Draft preview — only you can see this.</b> <button class="btn ghost" data-nav="builder">Back to Builder</button></div>':''}
    <div class="pf-nav"><b>${logo?'<img class="pf-logo" src="'+esc(logo)+'" alt="" referrerpolicy="no-referrer">':''}${esc(p.name)}</b><nav>${S.featured.on?'<a class="link" href="#pf-work">Work</a>':''}${S.about.on?'<a class="link" href="#pf-about">About</a>':''}${discussBtn}</nav></div>
@@ -611,6 +662,9 @@ function renderPortfolio(p,mine,worksError,cfg,isPreview){ // 2B/2C page + 2D se
     show('signin');$('si-msg').textContent='Sign in with a Client account to discuss a project with '+p.name+'.';});
   const sh=$('pfShare');if(sh)sh.onclick=async()=>{const url=profileShareUrl(p.username);
     try{await navigator.clipboard.writeText(url);sh.textContent='Link Copied ✓';}catch{prompt('Copy portfolio link',url);}};
+  const ns=$('pfNativeShare');if(ns)ns.onclick=async()=>{const url=profileShareUrl(p.username);
+    if(navigator.share){try{await navigator.share({title:seoTitle,text:seoDesc,url});}catch{}}
+    else{try{await navigator.clipboard.writeText(url);ns.textContent='Link Copied ✓';}catch{prompt('Copy portfolio link',url);}}};
 }
 async function openProfileByUsername(raw){return openPortfolioByUsername(raw);}
 function renderCreators(){
@@ -847,6 +901,7 @@ function fillBuilder(){
   $('bd-testimonials-text').value=cfg.sections.testimonials.text;
   $('bd-resume-url').value=cfg.sections.resume.url;
   $('bd-social-text').value=cfg.sections.social.text;
+  $('bd-seo-title').value=cfg.seo.title;$('bd-seo-desc').value=cfg.seo.desc;
   const pub=state.profile.portfolio_published,draft=state.profile.portfolio_draft;
   const unpublished=draft&&JSON.stringify(pfConfig(draft))!==JSON.stringify(pfConfig(pub));
   status.textContent=pub?('Published website is live'+(state.profile.portfolio_published_at?' (last published '+new Date(state.profile.portfolio_published_at).toLocaleString()+')':'')+'.'+(unpublished?' You have unpublished draft changes.':''))
@@ -870,6 +925,8 @@ function builderConfig(){ // read + validate form; returns config or null with m
   cfg.sections.testimonials.text=$('bd-testimonials-text').value.trim();
   cfg.sections.resume.url=$('bd-resume-url').value.trim();
   cfg.sections.social.text=$('bd-social-text').value.trim();
+  cfg.seo.title=$('bd-seo-title').value.trim().slice(0,70);
+  cfg.seo.desc=$('bd-seo-desc').value.trim().slice(0,160);
   if(cfg.sections.resume.on&&cfg.sections.resume.url&&!safeImageUrl(cfg.sections.resume.url)){
     $('bd-msg').textContent='Resume link must be a valid https URL.';return null;}
   if(cfg.sections.resume.on&&!cfg.sections.resume.url){
