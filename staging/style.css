@@ -153,3 +153,10 @@ a.chip{text-decoration:none;display:inline-block}
 .card-actions .btn{padding:8px 13px;font-size:13px}
 @media(max-width:900px){.filter-grid{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:640px){.filter-grid{grid-template-columns:minmax(0,1fr)}}
+
+/* Phase 3C private discussion thread */
+.thread-msgs{display:flex;flex-direction:column;gap:10px;margin:16px 0;max-height:55vh;overflow-y:auto;padding-right:4px}
+.bubble{border:1px solid #2c2c2c;border-radius:14px;padding:10px 14px;background:#222;max-width:82%;align-self:flex-start;overflow-wrap:anywhere}
+.bubble.mine{align-self:flex-end;background:#2a3316;border-color:#46541f}
+.bubble p{margin:4px 0}.thread textarea{max-width:none}
+@media(max-width:640px){.bubble{max-width:94%}.thread-msgs{max-height:50vh}}

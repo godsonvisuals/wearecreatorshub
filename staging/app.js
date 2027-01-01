@@ -156,6 +156,7 @@ function resetSeo(){const url=location.origin+location.pathname;
   name:'We Are Creators Hub',url}});}
 
 let enquiryInFlight=false;
+let messageInFlight=false,openThreadId=null,threadMessages=[],threadEnquiry=null;
 let publishInFlight=false;
 let isRecoverySession=false; // true only from a recovery link / PASSWORD_RECOVERY event
 let refreshAuthPromise=null,refreshAuthQueued=false;
@@ -190,7 +191,7 @@ function isCurrentAuthContext(ctx){
     &&!!state.profile&&state.profile.role===ctx.role;
 }
 function clearPrivateClientDom(){ // dashboard + shortlist never survive logout/switch
-  for(const id of ['dashboardBox','savedBox']){const el=$(id);if(el)el.innerHTML='';}
+  openThreadId=null;threadMessages=[];threadEnquiry=null;for(const id of ['dashboardBox','savedBox','threadBox']){const el=$(id);if(el)el.innerHTML='';}
   state.saved=new Map();state.savedFor=null;state.savedError='';
 }
 function invalidateAuthContext(){authGeneration++;clearPrivateClientDom();}
@@ -509,14 +510,14 @@ async function loadCreators(){
    creator's name, @username, headline, skills, category, city and languages.
    Multi-word queries require every word; common role synonyms match too
    (e.g. "editor" finds "Video Editing" work and an "editor" headline). */
-const SEARCH_SYNONYMS={editor:['editing','edit'],editing:['editor','edit'],edit:['editor','editing'],
+const SEARCH_SYNONYMS=new Map(Object.entries({editor:['editing','edit'],editing:['editor','edit'],edit:['editor','editing'],
  designer:['design'],design:['designer'],photographer:['photography','photo'],photography:['photographer','photo'],
  animator:['animation'],animation:['animator'],illustrator:['illustration'],illustration:['illustrator'],
  musician:['music'],music:['musician'],singer:['singing','song'],singing:['singer','song'],
  writer:['writing','script'],writing:['writer','script'],director:['direction'],direction:['director'],
  producer:['production'],production:['producer'],colour:['color'],color:['colour'],
  film:['films','movie'],films:['film','movie'],movie:['film','films'],video:['videos'],videos:['video'],
- senior:['senoir'],senoir:['senior'],thumbnail:['thumbnails'],thumbnails:['thumbnail']};
+ senior:['senoir'],senoir:['senior'],thumbnail:['thumbnails'],thumbnails:['thumbnail']}));
 /* Unicode-safe: NFC-normalise, fold Latin diacritics only (Tamil/Devanagari
    combining marks are untouched), drop ZWJ/ZWNJ so both sides match. */
 const searchText=x=>String(x??'').normalize('NFD')
@@ -529,7 +530,7 @@ const searchTokens=x=>searchText(x).split(/[^\p{L}\p{N}\p{M}]+/u)
 function searchMatch(haystack,query){
   const hay=' '+searchText(haystack)+' ';
   const tokens=searchTokens(query);
-  return tokens.length>0&&tokens.every(t=>[t,...(SEARCH_SYNONYMS[t]||[])].some(a=>hay.includes(a)));
+  return tokens.length>0&&tokens.every(t=>[t,...(SEARCH_SYNONYMS.get(t)||[])].some(a=>hay.includes(a)));
 }
 function creatorHaystack(c){
   return [c&&c.name,c&&c.username,c&&c.headline,c&&c.skills,c&&c.about,c&&c.category,
@@ -586,6 +587,7 @@ function parseInrRate(raw){
   const b=amount(parts[1]);if(!b)return null;
   let low=a.v;
   if(a.mult===1&&b.mult===1e3&&a.plain<1000)low=a.plain*1e3; /* "5-10k" */
+  if(a.mult===1&&b.mult===1e5&&a.plain<100)low=a.plain*1e5; /* "1-2 lakh" shared suffix */
   if(low>b.v)return null; /* reversed range: ambiguous, exclude */
   return low;
 }
@@ -606,8 +608,8 @@ function creatorMatchesFilters(c){
 function relevanceScore(haystack,query){
   if(!query)return 0;const hay=' '+searchText(haystack)+' ';
   return searchTokens(query)
-    .reduce((n,t)=>n+([t,...(SEARCH_SYNONYMS[t]||[])].some(a=>hay.includes(' '+a))?3:
-      [t,...(SEARCH_SYNONYMS[t]||[])].some(a=>hay.includes(a))?1:0),0);
+    .reduce((n,t)=>n+([t,...(SEARCH_SYNONYMS.get(t)||[])].some(a=>hay.includes(' '+a))?3:
+      [t,...(SEARCH_SYNONYMS.get(t)||[])].some(a=>hay.includes(a))?1:0),0);
 }
 const byRecent=(a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||''))||
   String(a.id).localeCompare(String(b.id)); // deterministic tie-breaker, no ranking
@@ -1156,65 +1158,215 @@ function openDiscuss(creatorId,creatorName){
   if(!requireAuth())return;
   if(!isClient()){alert('Only client accounts can start a project discussion. Creator-to-creator enquiries are not allowed.');return}
   if(state.user.id===creatorId){alert('You cannot discuss a project with yourself.');return}
+  const draftKey='wach_brief_'+state.user.id+'_'+creatorId;
+  let draft={};try{draft=JSON.parse(sessionStorage.getItem(draftKey)||'{}')}catch{}
   $('view-discuss').innerHTML=`<button class="link" data-nav="home">← Back</button>
    <h2>Discuss Project with ${esc(creatorName)}</h2>
-   <label>What do you need? *<input id="dq-need"></label>
+   <p class="muted">A clear brief helps the creator reply with the right quotation. Only you and this creator can see this discussion.</p>
+   <label>Project title *<input id="dq-need" maxlength="120" value="${esc(draft.need||'')}"></label>
+   <label>Project type<input id="dq-type" maxlength="80" placeholder="e.g. Brand film, Wedding film, Logo design" value="${esc(draft.type||'')}"></label>
+   <label>Objective<textarea id="dq-objective" maxlength="1000">${esc(draft.objective||'')}</textarea></label>
+   <label>Deliverables<textarea id="dq-deliverables" maxlength="1000" placeholder="One per line">${esc(draft.deliverables||'')}</textarea></label>
    <label>Budget<select id="dq-budget"><option>₹2,000–5,000</option><option selected>₹5,000–15,000</option><option>₹15,000–50,000</option><option>₹50,000+</option></select></label>
    <label>Timeline<select id="dq-time"><option>1 week</option><option selected>1–2 weeks</option><option>1 month</option></select></label>
-   <label>Message<textarea id="dq-msg"></textarea></label>
-   <button class="btn primary" id="dqBtn">Send Enquiry ✦</button><p id="dq-status" role="status"></p>`;
+   <label>Deadline (optional)<input id="dq-deadline" type="date" value="${esc(draft.deadline||'')}"></label>
+   <label>Reference link (optional, https)<input id="dq-ref" maxlength="500" placeholder="https://…" value="${esc(draft.ref||'')}"></label>
+   <label>Message<textarea id="dq-msg" maxlength="4000">${esc(draft.message||'')}</textarea></label>
+   <button class="btn primary" id="dqBtn">Send Enquiry ✦</button>
+   <button class="btn ghost" id="dqDraftBtn" type="button">Save Draft Brief</button>
+   <p id="dq-status" role="status"></p>`;
+  if(draft.budget)$('dq-budget').value=draft.budget;
+  if(draft.timeline)$('dq-time').value=draft.timeline;
   show('discuss');bindNav($('view-discuss'));
+  const readBrief=()=>({need:$('dq-need').value.trim(),type:$('dq-type').value.trim(),
+    objective:$('dq-objective').value.trim(),deliverables:$('dq-deliverables').value.trim(),
+    budget:$('dq-budget').value,timeline:$('dq-time').value,deadline:$('dq-deadline').value,
+    ref:$('dq-ref').value.trim(),message:$('dq-msg').value.trim()});
+  $('dqDraftBtn').onclick=()=>{try{sessionStorage.setItem(draftKey,JSON.stringify(readBrief()));
+    $('dq-status').textContent='Draft brief saved on this device ✓';}catch{$('dq-status').textContent='Draft could not be saved on this device.'}};
   $('dqBtn').onclick=async()=>{
     if(enquiryInFlight)return;
     if(!isClient()){$('dq-status').textContent='Only client accounts can send enquiries.';return}
-    const need=$('dq-need').value.trim(),budget=$('dq-budget').value,
-          timeline=$('dq-time').value,message=$('dq-msg').value.trim();
-    if(!need){$('dq-status').textContent='Tell us what you need.';return}
-    // Accidental-duplicate guard only: block an exact repeat within 15s of the
-    // last successful send; a legitimate repeat after that window is allowed.
-    const key=JSON.stringify([state.user.id,creatorId,need,budget,timeline,message]);
+    const ctx=captureAuthContext(true);if(!ctx)return;
+    const b=readBrief();
+    if(!b.need){$('dq-status').textContent='Tell us your project title.';return}
+    if(b.ref&&!/^https:\/\/[^\s]+$/i.test(b.ref)){$('dq-status').textContent='Reference link must start with https://';return}
+    const key=JSON.stringify([ctx.uid,creatorId,b.need,b.budget,b.timeline,b.message]);
     const lastSentAt=sentEnquiryKeys.get(key);
     if(lastSentAt!==undefined&&Date.now()-lastSentAt<ENQUIRY_DUPLICATE_WINDOW_MS){$('dq-status').textContent='You just sent this exact enquiry. Please wait a few seconds before sending it again.';return}
     enquiryInFlight=true;$('dqBtn').disabled=true;$('dq-status').textContent='Sending…';
     try{
-      const {data:rows,error}=await sb.from('enquiries').insert({client_id:state.user.id,creator_id:creatorId,
-        client_name:state.profile.name,creator_name:creatorName,need,budget,timeline,message}).select('id');
-      if(error){$('dqBtn').disabled=false;$('dq-status').textContent='Enquiry failed: '+error.message;return}
-      if(!rows||!rows.length){$('dqBtn').disabled=false;$('dq-status').textContent='Enquiry failed: no enquiry row was created. Please try again.';return}
+      const base={client_id:ctx.uid,creator_id:creatorId,client_name:state.profile.name,
+        creator_name:creatorName,need:b.need,budget:b.budget,timeline:b.timeline,message:b.message};
+      let r=await sb.from('enquiries').insert({...base,project_type:b.type||null,
+        objective:b.objective||null,deliverables:b.deliverables||null,
+        deadline:b.deadline||null,reference_url:b.ref||null}).select('id');
+      if(r.error&&/project_type|objective|deliverables|deadline|reference_url|column|schema cache/i.test(r.error.message||''))
+        r=await sb.from('enquiries').insert(base).select('id'); // pre-3C DB: brief core still sends
+      if(!isCurrentAuthContext(ctx))return;
+      if(r.error){$('dqBtn').disabled=false;$('dq-status').textContent='Enquiry failed: '+r.error.message;return}
+      if(!r.data||!r.data.length){$('dqBtn').disabled=false;$('dq-status').textContent='Enquiry failed: no enquiry row was created. Please try again.';return}
       sentEnquiryKeys.set(key,Date.now());
-      $('view-discuss').innerHTML='<h2>Enquiry <em>sent.</em></h2><p class="muted">The creator will review and send a quotation.</p>';
-    }catch(e){const b=$('dqBtn'),s=$('dq-status');if(b)b.disabled=false;if(s)s.textContent='Enquiry failed: '+errText(e);}
+      try{sessionStorage.removeItem(draftKey)}catch{}
+      $('view-discuss').innerHTML='<h2>Enquiry <em>sent.</em></h2><p class="muted">The creator will review and reply in Project Enquiries.</p>'
+        +'<button class="btn primary" data-nav="enquiries">Open Project Enquiries</button>';
+      bindNav($('view-discuss'));
+    }catch(e){const btn=$('dqBtn'),st=$('dq-status');if(btn)btn.disabled=false;if(st)st.textContent='Enquiry failed: '+errText(e);}
     finally{enquiryInFlight=false;}
   };
 }
+/* ===== Phase 3C: private project discussion thread =====
+   Participant-only at DB level (project_messages RLS). Attachments go to the
+   private project-attachments bucket; downloads use short-lived signed URLs.
+   Pre-migration the thread shows a setup message and legacy reply/quotation
+   keeps working — nothing else breaks. */
+const ATTACH_MAX_BYTES=10*1024*1024;
+const ATTACH_EXTS=['pdf','png','jpg','jpeg','webp','gif','mp4','mov','mp3','wav','txt','md','doc','docx','xls','xlsx','ppt','pptx','zip'];
+const ATTACH_MIME=/^(image\/(png|jpeg|webp|gif)|video\/(mp4|quicktime)|audio\/(mpeg|wav|x-wav)|application\/(pdf|zip|msword|vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet|presentationml\.presentation)|vnd\.ms-(excel|powerpoint))|text\/(plain|markdown))$/;
+function attachmentProblem(file){
+  if(!file)return '';
+  const ext=String(file.name||'').split('.').pop().toLowerCase();
+  if(!ATTACH_EXTS.includes(ext))return 'That file type is not allowed. Use PDF, image, video, audio, document or ZIP.';
+  if(file.size>ATTACH_MAX_BYTES)return 'Attachment is too large (max 10 MB).';
+  if(file.type&&!ATTACH_MIME.test(file.type))return 'That file type is not allowed.';
+  return '';
+}
+const fmtTime=x=>{try{return new Date(x).toLocaleString([],{dateStyle:'medium',timeStyle:'short'})}catch{return ''}};
+const threadStatus=e=>e.discussion_status||'discussing';
 async function loadEnquiries(){
   const box=$('enquiryList');
   const ctx=captureAuthContext(false);
   if(!ctx){box.innerHTML='<p class="muted">Sign in to see your enquiries.</p>';return}
-  let data;
+  let data,unread={};
   try{
     const r=await sb.from('enquiries').select('*').order('created_at',{ascending:false});
-    if(!isCurrentAuthContext(ctx))return; // stale: account changed mid-load
+    if(!isCurrentAuthContext(ctx))return;
     if(r.error)throw r.error;
     data=r.data||[];
+    const m=await sb.from('project_messages').select('enquiry_id')
+      .is('read_at',null).neq('sender_id',ctx.uid);
+    if(!isCurrentAuthContext(ctx))return;
+    if(!m.error)(m.data||[]).forEach(x=>{unread[x.enquiry_id]=(unread[x.enquiry_id]||0)+1});
   }catch(e){if(isCurrentAuthContext(ctx))box.innerHTML='<p class="muted">Could not load enquiries: '+esc(errText(e))+'</p>';return}
-  box.innerHTML=data.length?data.map(e=>`<div class="msg"><b>${esc(e.client_name)} → ${esc(e.creator_name)}</b>
-    <p>${esc(e.need)} · ${esc(e.budget)} · ${esc(e.timeline)}</p><p class="muted">${esc(e.message||'')}</p>
-    ${e.reply?'<p>Reply: '+esc(e.reply)+'</p>':''}${e.quotation?'<p>Quotation: '+esc(e.quotation)+'</p>':''}
-    ${e.creator_id===state.user.id?`<button class="btn ghost" data-reply="${esc(e.id)}">Reply / Quotation</button>`:''}</div>`).join('')
-    :'<p class="muted">No enquiries yet.</p>';
+  box.innerHTML=(data.length?data.map(e=>`<div class="msg"><b>${esc(e.client_name)} → ${esc(e.creator_name)}</b>
+    ${unread[e.id]?' <span class="badge">'+unread[e.id]+' unread</span>':''}
+    <p>${esc(e.need)}${e.project_type?' · '+esc(e.project_type):''} · ${esc(e.budget)} · ${esc(e.timeline)}${e.deadline?' · by '+esc(e.deadline):''}</p>
+    <p class="muted">Status: ${esc(threadStatus(e))}</p>
+    <button class="btn primary" data-thread="${esc(e.id)}">Open Discussion</button>
+    ${e.creator_id===ctx.uid?`<button class="btn ghost" data-reply="${esc(e.id)}">Reply / Quotation</button>`:''}</div>`).join('')
+    :'<p class="muted">No enquiries yet.</p>')+'<div id="threadBox"></div>';
+  box.querySelectorAll('[data-thread]').forEach(el=>el.onclick=()=>{
+    const e=data.find(x=>x.id===el.dataset.thread);if(e)openThread(e);});
   box.querySelectorAll('[data-reply]').forEach(el=>el.onclick=async()=>{
     const reply=prompt('Reply');if(reply===null)return;
     const quotation=prompt('Quotation (optional)','')||'';
     try{
       const {data:rows,error}=await sb.from('enquiries').update({reply,quotation})
-        .eq('id',el.dataset.reply).eq('creator_id',state.user.id).select('id,reply,quotation');
+        .eq('id',el.dataset.reply).eq('creator_id',ctx.uid).select('id,reply,quotation');
+      if(!isCurrentAuthContext(ctx))return;
       if(error){alert('Reply failed: '+error.message);return}
       if(!rows||!rows.length){alert('Reply failed: this enquiry was not updated (it may no longer exist).');loadEnquiries();return}
-      if(rows[0].reply!==reply||(rows[0].quotation||'')!==quotation)alert('Reply saved but verification did not match — please reopen Enquiries.');
       loadEnquiries();
     }catch(e){alert('Reply failed: '+errText(e));}
   });
+  if(openThreadId){const e=data.find(x=>x.id===openThreadId);if(e)openThread(e);}
+}
+async function openThread(e){
+  const ctx=captureAuthContext(false);if(!ctx)return;
+  openThreadId=e.id;threadEnquiry=e;
+  const box=$('threadBox');if(!box)return;
+  box.innerHTML='<p class="muted">Loading discussion…</p>';
+  let msgs=[],setupNeeded=false;
+  try{
+    const r=await sb.from('project_messages').select('*')
+      .eq('enquiry_id',e.id).order('created_at',{ascending:true}).limit(200);
+    if(!isCurrentAuthContext(ctx)||openThreadId!==e.id)return;
+    if(r.error){if(/project_messages|relation|schema cache/i.test(r.error.message||''))setupNeeded=true;else throw r.error;}
+    else msgs=r.data||[];
+  }catch(err){if(isCurrentAuthContext(ctx))box.innerHTML='<p class="muted">Could not load messages: '+esc(errText(err))+' This is a loading problem, not an empty discussion.</p>';return}
+  threadMessages=msgs;
+  if(msgs.some(m=>m.sender_id!==ctx.uid&&!m.read_at))
+    sb.from('project_messages').update({read_at:new Date().toISOString()})
+      .eq('enquiry_id',e.id).neq('sender_id',ctx.uid).is('read_at',null).then(()=>{});
+  const other=ctx.uid===e.client_id?e.creator_name:e.client_name;
+  const closed=threadStatus(e)!=='discussing';
+  const brief=[e.objective?'<p><b>Objective:</b> '+esc(e.objective)+'</p>':'',
+    e.deliverables?'<p><b>Deliverables:</b><br>'+esc(e.deliverables).replace(/\n/g,'<br>')+'</p>':'',
+    e.reference_url&&/^https:\/\//i.test(e.reference_url)?'<p><b>Reference:</b> <a href="'+esc(e.reference_url)+'" target="_blank" rel="noopener noreferrer">Open link</a></p>':'',
+    e.message?'<p>'+esc(e.message)+'</p>':'',
+    e.reply?'<p><b>Creator reply:</b> '+esc(e.reply)+'</p>':'',
+    e.quotation?'<p><b>Quotation:</b> '+esc(e.quotation)+'</p>':''].join('');
+  box.innerHTML='<div class="msg thread"><h3>'+esc(e.need)+'</h3>'
+    +'<p class="muted">Private discussion with '+esc(other)+' · '+esc(e.budget)+' · '+esc(e.timeline)
+    +(e.deadline?' · deadline '+esc(e.deadline):'')+' · Status: '+esc(threadStatus(e))+'</p>'+brief
+    +'<div class="thread-msgs">'
+    +(setupNeeded?'<p class="muted">Messaging is being set up. The brief above is saved; please check back shortly.</p>'
+      :msgs.length?msgs.map(m=>'<div class="bubble'+(m.sender_id===ctx.uid?' mine':'')+'">'
+        +'<p class="muted">'+esc(m.sender_id===e.client_id?e.client_name:e.creator_name)+' · '+esc(fmtTime(m.created_at))+'</p>'
+        +(m.body?'<p>'+esc(m.body).replace(/\n/g,'<br>')+'</p>':'')
+        +(m.attachment_path?'<button class="btn ghost" data-attach="'+esc(m.attachment_path)+'">⬇ '+esc(m.attachment_name||'Attachment')+'</button>':'')
+        +'</div>').join('')
+      :'<p class="muted">No messages yet. Start the discussion below.</p>')
+    +'</div>'
+    +(closed?'<p class="muted">This discussion is '+esc(threadStatus(e))+'. Messages are read-only.</p>'
+      :setupNeeded?''
+      :'<label>Message<textarea id="tm-body" maxlength="4000" placeholder="Type a project message…"></textarea></label>'
+       +'<label>Attach brief / file (optional, max 10 MB)<input id="tm-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.mp3,.wav,.txt,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip"></label>'
+       +'<button class="btn primary" id="tmSend">Send Message</button> '
+       +(ctx.uid===e.creator_id?'<button class="btn ghost" id="tmDecline">Decline politely</button>'
+         :'<button class="btn ghost" id="tmWithdraw">Withdraw enquiry</button>')
+       +'<p id="tm-status" role="status"></p>')
+    +'</div>';
+  box.scrollIntoView({behavior:'smooth',block:'start'});
+  box.querySelectorAll('[data-attach]').forEach(el=>el.onclick=async()=>{
+    const {data,error}=await sb.storage.from('project-attachments')
+      .createSignedUrl(el.dataset.attach,3600);
+    if(error||!data){alert('Attachment could not be opened: '+errText(error));return}
+    window.open(data.signedUrl,'_blank','noopener');
+  });
+  const statusBtn=$('tmDecline')||$('tmWithdraw');
+  if(statusBtn)statusBtn.onclick=async()=>{
+    const next=ctx.uid===e.creator_id?'declined':'withdrawn';
+    if(!confirm('Mark this discussion as '+next+'?'))return;
+    const {data:rows,error}=await sb.from('enquiries')
+      .update({discussion_status:next}).eq('id',e.id).select('id,discussion_status');
+    if(!isCurrentAuthContext(ctx))return;
+    if(error||!rows||!rows.length){alert('Could not update status: '+errText(error));return}
+    loadEnquiries();
+  };
+  const send=$('tmSend');if(!send)return;
+  send.onclick=async()=>{
+    if(messageInFlight)return;
+    const body=$('tm-body').value.trim(),file=$('tm-file').files[0]||null,st=$('tm-status');
+    if(!body&&!file){st.textContent='Type a message or attach a file.';return}
+    const prob=attachmentProblem(file);if(prob){st.textContent=prob;return}
+    messageInFlight=true;send.disabled=true;st.textContent='Sending…';
+    const clientMsgId=(crypto.randomUUID?crypto.randomUUID():'m'+Date.now()+'-'+Math.random().toString(16).slice(2));
+    try{
+      let path=null;
+      if(file){
+        const ext=file.name.split('.').pop().toLowerCase();
+        path=e.id+'/'+ctx.uid+'/'+clientMsgId+'.'+ext;
+        const up=await sb.storage.from('project-attachments')
+          .upload(path,file,{contentType:file.type||undefined,upsert:false});
+        if(up.error)throw up.error;
+      }
+      const ins=await sb.from('project_messages').insert({enquiry_id:e.id,sender_id:ctx.uid,
+        body:body||null,attachment_path:path,attachment_name:file?file.name:null,
+        attachment_type:file?(file.type||null):null,attachment_size:file?file.size:null,
+        client_msg_id:clientMsgId}).select('id');
+      if(ins.error){
+        if(path)sb.storage.from('project-attachments').remove([path]).then(()=>{});
+        // idempotent retry: same client_msg_id already stored = success
+        if(!/duplicate|unique/i.test(ins.error.message||''))throw ins.error;
+      }
+      if(!isCurrentAuthContext(ctx)||openThreadId!==e.id)return;
+      openThread(e); // reload persisted thread
+    }catch(err){
+      if(isCurrentAuthContext(ctx)){send.disabled=false;
+        st.textContent='Message failed: '+errText(err)+' Your text is kept — please retry.';}
+    }finally{messageInFlight=false;}
+  };
 }
 
 /* ===== Settings persistence ===== */
