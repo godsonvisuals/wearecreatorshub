@@ -54,8 +54,22 @@
  <section id="view-home" class="view">
   <div class="hero"><h1>Discover <em>Creative Work</em></h1><p>By style, skill &amp; purpose — no popularity rankings. Creators are the Kings. All creator features are free.</p></div>
   <div class="chips" id="catChips"></div>
+  <details class="filters" id="discoveryFilters">
+   <summary>Filters — skill, availability, language, city, rate</summary>
+   <div class="filter-grid">
+    <label>Skill<select id="flt-skill"><option value="">All skills</option></select></label>
+    <label>Availability<select id="flt-availability"><option value="">All creators</option><option value="available">Available now</option></select></label>
+    <label>Language<select id="flt-language"><option value="">All languages</option></select></label>
+    <label>City (public only)<select id="flt-city"><option value="">All cities</option></select></label>
+    <label>Starting rate up to<select id="flt-rate"><option value="">Any disclosed rate</option><option value="1000">₹1,000</option><option value="5000">₹5,000</option><option value="10000">₹10,000</option><option value="25000">₹25,000</option><option value="50000">₹50,000</option></select></label>
+    <label>Sort<select id="flt-sort"><option value="relevance">Relevance</option><option value="recent">Recent work</option></select></label>
+   </div>
+   <p class="muted">Results are based on selected filters and relevant work — no paid boosting, no rankings. Hidden city and rates are never used.</p>
+   <button class="btn ghost" id="flt-clear" type="button">Clear filters</button>
+  </details>
   <p id="feedMsg" class="muted" role="status"></p>
   <div id="grid" class="grid"></div>
+  <p><button class="btn ghost" id="feedMore" type="button" hidden>Show more</button></p>
  </section>
  <section id="view-work" class="view" hidden></section>
  <section id="view-profile" class="view" hidden></section>

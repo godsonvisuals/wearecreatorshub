@@ -6,7 +6,8 @@ const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 const CATS=['All Work','Video Editing','AI Commercials','Animation','Design','Wedding Films','Music Video','Photography','Motion Graphics','Color Grading','Thumbnail Design','3D & VFX','Web Design','Art','Script Writing'];
 
 /* ===== State (auth only from Supabase session) ===== */
-const state={user:null,profile:null,profileError:'',works:[],creators:[],cat:'All Work',query:'',role:'Creator',saved:new Map(),savedFor:null,savedError:''};
+const state={user:null,profile:null,profileError:'',works:[],creators:[],cat:'All Work',query:'',role:'Creator',saved:new Map(),savedFor:null,savedError:'',
+ filters:{skill:'',availability:'',language:'',city:'',rate:'',sort:'relevance'},feedShow:12,feedLoading:true,worksError:''};
 
 /* ===== Security helpers ===== */
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -489,18 +490,20 @@ function checkRecoveryHash(){ // also surfaces Google OAuth return errors (hash 
 
 /* ===== Works ===== */
 async function loadWorks(){
+  state.feedLoading=true;renderFeed();
   try{
     const {data,error}=await sb.from('public_works').select('*').order('created_at',{ascending:false});
     if(error)throw error;
-    state.works=data||[];syncCreatorNames();renderFeed();
-  }catch(e){$('feedMsg').textContent='Could not load work: '+errText(e);} // keep any works already shown
+    state.works=data||[];state.worksError='';syncCreatorNames();renderFeed();
+  }catch(e){state.worksError='Could not load work: '+errText(e);renderFeed();} // keep any works already shown
+  finally{state.feedLoading=false;renderFeed();}
 }
 async function loadCreators(){
   try{
     const {data,error}=await sb.from('public_profiles').select('*').eq('role','Creator').order('created_at',{ascending:false});
     if(error)throw error;
-    state.creators=data||[];creatorsError='';syncCreatorNames();renderFeed();
-  }catch(e){creatorsError='Could not load creators: '+errText(e);$('feedMsg').textContent=creatorsError;}
+    state.creators=data||[];creatorsError='';syncCreatorNames();syncDiscoveryOptions();renderFeed();
+  }catch(e){creatorsError='Could not load creators: '+errText(e);renderFeed();}
 }
 /* Search matches work AND creators: title/about/contribution/credits plus the
    creator's name, @username, headline, skills, category, city and languages.
@@ -529,17 +532,79 @@ function workHaystack(w){
   return [w.title,w.creator_name,w.category,w.about,w.contribution,w.credits,creatorHaystack(c)]
     .filter(Boolean).join(' ');
 }
+/* ===== Phase 3B: discovery filters =====
+   Public fields only: city/rate come from public_profiles, which already
+   masks hidden values; filters additionally require show_city/show_rates. */
+const splitList=x=>String(x||'').split(',').map(v=>v.trim()).filter(Boolean);
+const publicRate=c=>{if(!c||!c.show_rates||!c.rate)return null;
+  const n=Number(String(c.rate).replace(/[^0-9.]/g,''));return Number.isFinite(n)&&n>0?n:null;};
+const discoveryActive=()=>!!(state.query||state.filters.skill||state.filters.availability||
+  state.filters.language||state.filters.city||state.filters.rate);
+function creatorMatchesFilters(c){
+  const f=state.filters;
+  if(state.cat!=='All Work'&&c.category!==state.cat&&
+     !state.works.some(w=>w.creator_id===c.id&&w.category===state.cat))return false;
+  if(f.skill&&!splitList(c.skills).some(v=>searchMatch(v,f.skill)))return false;
+  if(f.availability==='available'&&!c.available)return false;
+  if(f.language&&!splitList(c.languages).some(v=>v.toLowerCase()===f.language.toLowerCase()))return false;
+  if(f.city&&!(c.show_city&&String(c.city||'').toLowerCase()===f.city.toLowerCase()))return false;
+  if(f.rate){const r=publicRate(c);if(r===null||r>Number(f.rate))return false;}
+  return true;
+}
+function relevanceScore(haystack,query){
+  if(!query)return 0;const hay=' '+searchText(haystack)+' ';
+  return searchText(query).split(/[^a-z0-9]+/).filter(Boolean)
+    .reduce((n,t)=>n+([t,...(SEARCH_SYNONYMS[t]||[])].some(a=>hay.includes(' '+a))?3:
+      [t,...(SEARCH_SYNONYMS[t]||[])].some(a=>hay.includes(a))?1:0),0);
+}
+const byRecent=(a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||''))||
+  String(a.id).localeCompare(String(b.id)); // deterministic tie-breaker, no ranking
+function sortDiscovery(list,hayFn){
+  const out=list.slice();
+  if(state.filters.sort==='recent'||!state.query)out.sort(byRecent);
+  else out.sort((a,b)=>relevanceScore(hayFn(b),state.query)-relevanceScore(hayFn(a),state.query)||byRecent(a,b));
+  return out;
+}
 function matchedCreators(){
-  return state.query?state.creators.filter(c=>searchMatch(creatorHaystack(c),state.query)):[];
+  if(!discoveryActive()&&state.cat==='All Work')return [];
+  return sortDiscovery(state.creators.filter(c=>creatorMatchesFilters(c)&&
+    (!state.query||searchMatch(creatorHaystack(c),state.query))),creatorHaystack);
 }
 function filteredWorks(){
-  return state.works.filter(w=>
-    (state.cat==='All Work'||w.category===state.cat)&&
-    (!state.query||searchMatch(workHaystack(w),state.query)));
+  return sortDiscovery(state.works.filter(w=>{
+    if(state.cat!=='All Work'&&w.category!==state.cat)return false;
+    if(state.query&&!searchMatch(workHaystack(w),state.query))return false;
+    const f=state.filters;
+    if(f.skill||f.availability||f.language||f.city||f.rate){
+      const c=state.creators.find(x=>x.id===w.creator_id);
+      if(!c||!creatorMatchesFilters({...c,category:state.cat==='All Work'?c.category:state.cat}))return false;
+    }
+    return true;
+  }),workHaystack);
+}
+function syncDiscoveryOptions(){
+  const fill=(id,values,label)=>{const el=$(id);if(!el)return;const cur=el.value;
+    el.innerHTML='<option value="">'+label+'</option>'+values.map(v=>'<option>'+esc(v)+'</option>').join('');
+    el.value=values.includes(cur)?cur:'';};
+  const uniq=a=>[...new Set(a)].sort((x,y)=>x.localeCompare(y));
+  fill('flt-skill',uniq(state.creators.flatMap(c=>splitList(c.skills))),'All skills');
+  fill('flt-language',uniq(state.creators.flatMap(c=>splitList(c.languages))),'All languages');
+  fill('flt-city',uniq(state.creators.filter(c=>c.show_city&&c.city).map(c=>String(c.city).trim())),'All cities');
+}
+function clearDiscoveryFilters(){
+  state.filters={skill:'',availability:'',language:'',city:'',rate:'',sort:'relevance'};
+  state.query='';state.cat='All Work';state.feedShow=12;
+  const q=$('search');if(q)q.value='';
+  for(const id of ['flt-skill','flt-availability','flt-language','flt-city','flt-rate'])if($(id))$(id).value='';
+  if($('flt-sort'))$('flt-sort').value='relevance';
+  document.querySelectorAll('#catChips .chip').forEach(ch=>ch.classList.toggle('active',ch.dataset.cat==='All Work'));
+  renderFeed();
 }
 function creatorCardHtml(c){
-  return `<button class="card" data-creator="${esc(c.id)}"><div class="info"><div class="tag">${esc(c.category||'Creator')}</div>
-    <h3>${esc(c.name)}</h3><p class="muted">${c.username?'@'+esc(c.username)+' · ':''}${c.headline?esc(c.headline)+' · ':''}${c.skills?esc(c.skills)+' · ':''}${c.show_city?esc(c.city||''):''}${c.available?' · ● Available':''}</p></div></button>`;
+  const rate=publicRate(c);
+  return `<article class="card creator-card"><div class="info"><div class="tag">${esc(c.category||'Creator')}</div>
+    <h3>${esc(c.name)}</h3><p class="muted">${c.username?'@'+esc(c.username)+' · ':''}${c.headline?esc(c.headline)+' · ':''}${c.skills?esc(c.skills)+' · ':''}${c.show_city&&c.city?esc(c.city):''}${c.available?' · ● Available':''}${rate!==null?' · ₹'+rate.toLocaleString('en-IN')+'+':''}</p>
+    <div class="card-actions"><button class="btn ghost" data-creator="${esc(c.id)}">View Profile</button>${c.username?'<button class="btn ghost" data-open-portfolio="'+esc(c.username)+'">View Portfolio</button>':''}${typeof saveBtnHtml==='function'?saveBtnHtml(c.id):''}</div></div></article>`;
 }
 function cardHtml(w){
   const thumb=esc(safeThumbUrl(w.thumb)||safeThumbUrl(thumbFor(w.link||'')));
@@ -554,19 +619,31 @@ function hydrateThumbs(root){ // Vimeo thumbnails need oEmbed; placeholder stays
   const url=el.dataset.vimeoThumb;el.removeAttribute('data-vimeo-thumb');
   fetch('https://vimeo.com/api/oembed.json?url='+encodeURIComponent(url))
    .then(r=>r.ok?r.json():null).then(d=>{const t=d&&safeThumbUrl(d.thumbnail_url);
-     if(t)el.style.backgroundImage="url('"+t+"')";}).catch(()=>{});});}
+     if(t)el.style.backgroundImage="url('"+t+"')";}).catch(()=>{});});
+}
+function bindDiscoveryCards(root){
+  root.querySelectorAll('[data-work]').forEach(el=>el.onclick=()=>openWork(el.dataset.work));
+  root.querySelectorAll('[data-creator]').forEach(el=>el.onclick=()=>openProfile(el.dataset.creator));
+  root.querySelectorAll('[data-open-portfolio]').forEach(el=>el.onclick=()=>openPortfolioByUsername(el.dataset.openPortfolio));
+  if(typeof bindSaveBtns==='function')bindSaveBtns(root);
+  hydrateThumbs(root);
+}
 function renderFeed(){
-  const list=filteredWorks();
-  const creators=matchedCreators(); // searching a name/@username/skill finds the creator even with no work yet
-  $('feedMsg').textContent=state.query
-    ?(creators.length||list.length
-      ?creators.length+' creator(s) · '+list.length+' work(s) for “'+state.query+'”'
-      :'No creator or work found for “'+state.query+'”. Try a name, @username, skill or work title.')
-    :(list.length?list.length+' work(s)':'No work found here yet. Try another category or search.');
-  $('grid').innerHTML=creators.map(creatorCardHtml).join('')+list.map(cardHtml).join('');
-  $('grid').querySelectorAll('[data-work]').forEach(el=>el.onclick=()=>openWork(el.dataset.work));
-  $('grid').querySelectorAll('[data-creator]').forEach(el=>el.onclick=()=>openProfile(el.dataset.creator));
-  hydrateThumbs($('grid'));
+  const grid=$('grid'),msg=$('feedMsg');if(!grid||!msg)return;
+  const list=filteredWorks(),creators=matchedCreators();
+  const total=creators.length+list.length,shown=Math.min(state.feedShow,total);
+  const err=[state.worksError,creatorsError].filter(Boolean).join(' ');
+  if(state.feedLoading&&!state.works.length&&!state.creators.length)msg.textContent='Loading creative work…';
+  else if(err&&!total)msg.textContent=err+' This is a loading problem, not an empty result.';
+  else if(discoveryActive()||state.cat!=='All Work')
+    msg.textContent=total?creators.length+' creator(s) · '+list.length+' work(s)'+(state.query?' for “'+state.query+'”':'')+' — showing '+shown+' of '+total
+      :'No creator or work matches these filters. Clear filters or try a name, @username, skill or work title.';
+  else msg.textContent=list.length?list.length+' work(s) — showing '+shown+' of '+total:'No work found here yet. Try another category or search.';
+  const items=[...creators.map(creatorCardHtml),...list.map(cardHtml)];
+  grid.innerHTML=items.slice(0,state.feedShow).join('');
+  bindDiscoveryCards(grid);
+  const more=$('feedMore');if(more){more.hidden=total<=state.feedShow;
+    more.textContent='Show more ('+(total-shown)+' remaining)';}
 }
 async function openWork(id,origin){
   let w=state.works.find(x=>String(x.id)===String(id));
@@ -828,9 +905,10 @@ function renderPortfolio(p,mine,worksError,cfg,isPreview){ // 2B/2C page + 2D se
 }
 async function openProfileByUsername(raw){return openPortfolioByUsername(raw);}
 function renderCreators(){
-  $('creatorList').innerHTML=(creatorsError?'<p class="muted">'+esc(creatorsError)+'</p>':'')+(state.creators.length?state.creators.map(creatorCardHtml).join('')
+  const list=sortDiscovery(state.creators,creatorHaystack);
+  $('creatorList').innerHTML=(creatorsError?'<p class="muted">'+esc(creatorsError)+'</p>':'')+(list.length?list.map(creatorCardHtml).join('')
    :'<p class="muted">First creators are joining soon.</p>');
-  $('creatorList').querySelectorAll('[data-creator]').forEach(el=>el.onclick=()=>openProfile(el.dataset.creator));
+  bindDiscoveryCards($('creatorList'));
 }
 
 /* ===== Phase 3A: private saved creators (Client only) =====
@@ -1363,15 +1441,22 @@ function init(){
   $('catChips').innerHTML=CATS.map(c=>`<button class="chip${c==='All Work'?' active':''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('');
   $('sideCats').innerHTML=CATS.slice(1).map(c=>`<button data-cat="${esc(c)}">${esc(c)}</button>`).join('');
   document.querySelectorAll('[data-cat]').forEach(el=>el.onclick=()=>{
-    state.cat=el.dataset.cat;state.query='';$('search').value='';
+    state.cat=el.dataset.cat;state.query='';state.feedShow=12;$('search').value='';
     document.querySelectorAll('#catChips .chip').forEach(ch=>ch.classList.toggle('active',ch.dataset.cat===state.cat));
     show('home');renderFeed();
   });
   $('pub-cat').innerHTML=CATS.slice(1).map(c=>`<option>${esc(c)}</option>`).join('');
-  $('search').addEventListener('input',e=>{state.query=e.target.value.trim().toLowerCase();
+  $('search').addEventListener('input',e=>{state.query=e.target.value.trim().toLowerCase();state.feedShow=12;
     if(state.query){state.cat='All Work'; // search is global: a selected category must not hide name/skill results
       document.querySelectorAll('#catChips .chip').forEach(ch=>ch.classList.toggle('active',ch.dataset.cat==='All Work'));}
     if($('view-home').hidden)show('home');renderFeed()});
+  const wireFilter=(id,key)=>{const el=$(id);if(el)el.addEventListener('change',()=>{
+    state.filters[key]=el.value;state.feedShow=12;if($('view-home').hidden)show('home');renderFeed();});};
+  wireFilter('flt-skill','skill');wireFilter('flt-availability','availability');
+  wireFilter('flt-language','language');wireFilter('flt-city','city');
+  wireFilter('flt-rate','rate');wireFilter('flt-sort','sort');
+  const fc=$('flt-clear');if(fc)fc.onclick=clearDiscoveryFilters;
+  const fm=$('feedMore');if(fm)fm.onclick=()=>{state.feedShow+=12;renderFeed();};
   document.querySelectorAll('.role').forEach(el=>el.onclick=()=>{
     state.role=el.dataset.role;
     document.querySelectorAll('.role').forEach(r=>r.classList.toggle('active',r.dataset.role===state.role));
