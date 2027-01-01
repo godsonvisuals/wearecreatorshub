@@ -1309,37 +1309,46 @@ async function loadEnquiries(){
     if(!isCurrentAuthContext(ctx))return;
     if(counts)unreadCounts=counts; // pre-migration: keep prior badges, thread shows setup note
   }catch(e){if(isCurrentAuthContext(ctx))box.innerHTML='<p class="muted">Could not load enquiries: '+esc(errText(e))+'</p>';return}
-  box.innerHTML=(data.length?data.map(e=>`<div class="msg"><b>${esc(e.client_name)} → ${esc(e.creator_name)}</b>
-    <span class="badge" data-unread-for="${esc(e.id)}" ${unreadCounts.get(e.id)?'':'hidden'}>${unreadCounts.get(e.id)||0} unread</span>
-    <p>${esc(e.need)}${e.project_type?' · '+esc(e.project_type):''} · ${esc(e.budget)} · ${esc(e.timeline)}${e.deadline?' · by '+esc(e.deadline):''}</p>
-    <p class="muted">Status: ${esc(threadStatus(e))}</p>
-    <button class="btn primary" data-thread="${esc(e.id)}">Open Discussion</button>
-    ${e.creator_id===ctx.uid?`<button class="btn ghost" data-reply="${esc(e.id)}">Reply / Quotation</button>`:''}</div>`).join('')
-    :'<p class="muted">No enquiries yet.</p>')+'<div id="threadBox"></div>';
+  box.innerHTML=data.length
+    ?'<div class="chat-layout"><div class="chat-list" role="listbox" aria-label="Project conversations">'
+     +data.map(e=>`<div class="chat-item${e.id===openThreadId?' active':''}" data-conv="${esc(e.id)}">
+      <b>${esc(ctx.uid===e.client_id?e.creator_name:e.client_name)}</b>
+      <span class="badge" data-unread-for="${esc(e.id)}" ${unreadCounts.get(e.id)?'':'hidden'}>${unreadCounts.get(e.id)||0} unread</span>
+      <p>${esc(e.need)}${e.project_type?' · '+esc(e.project_type):''}</p>
+      <p class="muted">${esc(e.budget)} · ${esc(e.timeline)} · ${esc(threadStatus(e))}</p>
+      <button class="btn primary" data-thread="${esc(e.id)}">Open Discussion</button>
+      ${e.creator_id===ctx.uid?`<button class="btn ghost" data-reply="${esc(e.id)}">Reply / Quotation</button>`:''}</div>`).join('')
+     +'</div><div id="threadBox" class="chat-pane"><p class="muted chat-empty">Select a conversation to open the private project chat.</p></div></div>'
+    :'<p class="muted">No enquiries yet.</p><div id="threadBox"></div>';
   box.querySelectorAll('[data-thread]').forEach(el=>el.onclick=()=>{
     const e=data.find(x=>x.id===el.dataset.thread);if(e)openThread(e);});
-  box.querySelectorAll('[data-reply]').forEach(el=>el.onclick=async()=>{
-    const reply=prompt('Reply');if(reply===null)return;
-    const quotation=prompt('Quotation (optional)','')||'';
-    if(!isCurrentAuthContext(ctx)){alert('Account changed — reply not sent.');return}
-    try{
-      const {data:rows,error}=await sb.from('enquiries').update({reply,quotation})
-        .eq('id',el.dataset.reply).eq('creator_id',ctx.uid).select('id,reply,quotation');
-      if(!isCurrentAuthContext(ctx))return;
-      if(error){alert('Reply failed: '+error.message);return}
-      if(!rows||!rows.length){alert('Reply failed: this enquiry was not updated (it may no longer exist).');loadEnquiries();return}
-      loadEnquiries();
-    }catch(e){alert('Reply failed: '+errText(e));}
-  });
+  // Reply / Quotation opens the in-platform chat (composer + quotation
+  // panel) — never a native browser prompt.
+  box.querySelectorAll('[data-reply]').forEach(el=>el.onclick=()=>{
+    const e=data.find(x=>x.id===el.dataset.reply);
+    if(e)openThread(e,{focusComposer:true,showQuotation:true});});
   if(openThreadId){const e=data.find(x=>x.id===openThreadId);if(e)openThread(e);}
 }
+function fmtSize(n){n=Number(n)||0;if(!n)return '';return n<1024?n+' B':n<1048576?Math.round(n/102.4)/10+' KB':Math.round(n/104857.6)/10+' MB';}
 function bubbleHtml(m,e,ctx){
-  return '<div class="bubble'+(m.sender_id===ctx.uid?' mine':'')+'">'
-    +'<p class="muted">'+esc(m.sender_id===e.client_id?e.client_name:e.creator_name)+' · '+esc(fmtTime(m.created_at))+'</p>'
-    +(m.body?'<p>'+esc(m.body).replace(/\n/g,'<br>')+'</p>':'')
-    +(m.attachment_path?'<button class="btn ghost" data-attach="'+esc(m.attachment_path)+'">⬇ '+esc(m.attachment_name||'Attachment')+'</button>':'')
+  const mine=m.sender_id===ctx.uid;
+  return '<div class="bubble'+(mine?' mine':'')+'">'
+    +'<p class="bubble-meta">'+esc(mine?'You':(m.sender_id===e.client_id?e.client_name:e.creator_name))
+    +' · '+esc(fmtTime(m.created_at))+(mine?' · '+(m.read_at?'Read \u2713\u2713':'Sent \u2713'):'')+'</p>'
+    +(m.body?'<p class="bubble-body">'+esc(m.body).replace(/\n/g,'<br>')+'</p>':'')
+    +(m.attachment_path?'<div class="attach-card"><span class="attach-icon" aria-hidden="true">\uD83D\uDCCE</span>'
+      +'<span class="attach-info"><b>'+esc(m.attachment_name||'Attachment')+'</b>'
+      +'<small>'+esc([m.attachment_type||'',fmtSize(m.attachment_size)].filter(Boolean).join(' · ')||'Private file')+'</small></span>'
+      +'<button class="btn ghost attach-dl" data-attach="'+esc(m.attachment_path)+'">Download</button></div>':'')
     +'</div>';
 }
+const threadDraftKey=(uid,id)=>'wach_thread_draft:'+uid+':'+id;
+function saveThreadDraft(ctx,e){const el=$('tm-body');if(!el)return;
+  try{el.value?sessionStorage.setItem(threadDraftKey(ctx.uid,e.id),el.value)
+    :sessionStorage.removeItem(threadDraftKey(ctx.uid,e.id));}catch{}}
+function readThreadDraft(ctx,e){try{return sessionStorage.getItem(threadDraftKey(ctx.uid,e.id))||''}catch{return ''}}
+function clearThreadDraft(ctx,e){try{sessionStorage.removeItem(threadDraftKey(ctx.uid,e.id))}catch{}}
+function scrollThreadBottom(){const w=$('tmMsgs');if(w)w.scrollTop=w.scrollHeight;}
 async function fetchMessagePage(ctx,e,offset){ // latest-first paging: page 0 = newest
   const r=await sb.from('project_messages').select('*')
     .eq('enquiry_id',e.id)
@@ -1440,10 +1449,12 @@ function bindAttachButtons(root,ctx,e){
     }finally{if(document.contains(el))el.disabled=false;}
   });
 }
-async function openThread(e){
+async function openThread(e,opts){
   const ctx=captureAuthContext(false);if(!ctx)return;
   if(ctx.uid!==e.client_id&&ctx.uid!==e.creator_id)return; // participants only
   openThreadId=e.id;threadEnquiry=e;threadMessages=[];threadHasOlder=false;
+  document.querySelectorAll('[data-conv]').forEach(el=>
+    el.classList.toggle('active',el.dataset.conv===e.id));
   const box=$('threadBox');if(!box)return;
   box.innerHTML='<p class="muted">Loading discussion…</p>';
   let page;
@@ -1461,26 +1472,91 @@ async function openThread(e){
     e.message?'<p>'+esc(e.message)+'</p>':'',
     e.reply?'<p><b>Creator reply:</b> '+esc(e.reply)+'</p>':'',
     e.quotation?'<p><b>Quotation:</b> '+esc(e.quotation)+'</p>':''].join('');
-  box.innerHTML='<div class="msg thread"><h3>'+esc(e.need)+'</h3>'
-    +'<p class="muted">Private discussion with '+esc(other)+' · '+esc(e.budget)+' · '+esc(e.timeline)
-    +(e.deadline?' · deadline '+esc(e.deadline):'')+' · Status: '+esc(threadStatus(e))+'</p>'+brief
+  const draft=readThreadDraft(ctx,e);
+  box.innerHTML='<div class="msg thread chat-thread">'
+    +'<div class="chat-head"><div><h3>'+esc(other)+'</h3>'
+    +'<p class="muted">'+esc(e.need)+' · '+esc(e.budget)+' · '+esc(e.timeline)
+    +(e.deadline?' · deadline '+esc(e.deadline):'')+' · Status: '+esc(threadStatus(e))+'</p></div>'
+    +'<button class="btn ghost" id="tmRefresh" type="button">\u21BB Refresh</button></div>'
+    +'<details class="chat-brief"><summary>Project brief</summary>'+brief+'</details>'
+    +(ctx.uid===e.creator_id&&!closed
+      ?'<details class="chat-quote" id="tmQuoteBox"'+(opts&&opts.showQuotation?' open':'')+'><summary>Reply / Quotation</summary>'
+       +'<label>Creator reply<textarea id="tm-reply" maxlength="4000" placeholder="Your reply to this enquiry\u2026">'+esc(e.reply||'')+'</textarea></label>'
+       +'<label>Quotation (optional)<input id="tm-quotation" maxlength="500" placeholder="e.g. \u20B915,000 \u00B7 delivery in 1 week" value="'+esc(e.quotation||'')+'"></label>'
+       +'<button class="btn primary" id="tmQuoteSave" type="button">Save Reply / Quotation</button>'
+       +'<p id="tm-quote-status" role="status"></p></details>':'')
     +(threadHasOlder?'<button class="btn ghost" id="tmOlder">Load older messages</button>':'')
-    +'<div class="thread-msgs" id="tmMsgs">'
+    +'<div class="thread-msgs" id="tmMsgs" aria-live="polite">'
     +(setupNeeded?'<p class="muted">Messaging is being set up. The brief above is saved; please check back shortly.</p>'
+       +'<button class="btn ghost" id="tmSetupRetry" type="button">Check again</button>'
       :msgs.length?msgs.map(m=>bubbleHtml(m,e,ctx)).join('')
       :'<p class="muted">No messages yet. Start the discussion below.</p>')
     +'</div><p class="muted" id="tm-read-note" role="status"></p>'
     +(closed?'<p class="muted">This discussion is '+esc(threadStatus(e))+'. Messages are read-only.</p>'
       :setupNeeded?''
-      :'<label>Message<textarea id="tm-body" maxlength="4000" placeholder="Type a project message…"></textarea></label>'
-       +'<label>Attach brief / file (optional, max 10 MB)<input id="tm-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.mp3,.wav,.txt,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip"></label>'
-       +'<button class="btn primary" id="tmSend">Send Message</button> '
+      :'<div class="chat-composer"><label class="attach-btn" title="Attach brief / file (max 10 MB)">\uD83D\uDCCE'
+       +'<input id="tm-file" type="file" hidden accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.mp3,.wav,.txt,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip"></label>'
+       +'<textarea id="tm-body" maxlength="4000" rows="2" placeholder="Type a project message\u2026 (Enter to send, Shift+Enter for new line)">'+esc(draft)+'</textarea>'
+       +'<button class="btn primary" id="tmSend" type="button">Send</button></div>'
+       +'<p class="muted" id="tm-file-name"></p>'
        +(ctx.uid===e.creator_id?'<button class="btn ghost" id="tmDecline">Decline politely</button>'
          :'<button class="btn ghost" id="tmWithdraw">Withdraw enquiry</button>')
        +'<p id="tm-status" role="status"></p>')
     +'</div>';
-  box.scrollIntoView({behavior:'smooth',block:'start'});
+  if(window.innerWidth<900)box.scrollIntoView({behavior:'smooth',block:'start'});
   bindAttachButtons(box,ctx,e);
+  scrollThreadBottom();
+  const bodyEl0=$('tm-body');
+  if(bodyEl0){bodyEl0.addEventListener('input',()=>saveThreadDraft(ctx,e));
+    bodyEl0.addEventListener('keydown',ev=>{
+      if(ev.key==='Enter'&&!ev.shiftKey){ev.preventDefault();const b=$('tmSend');if(b)b.click();}});
+    if(opts&&opts.focusComposer)bodyEl0.focus();}
+  const fileEl0=$('tm-file');
+  if(fileEl0)fileEl0.addEventListener('change',()=>{
+    const n=$('tm-file-name');const f=fileEl0.files[0];
+    if(n)n.textContent=f?('Attached: '+f.name+' ('+fmtSize(f.size)+')'):'';});
+  const setupRetry=$('tmSetupRetry');
+  if(setupRetry)setupRetry.onclick=()=>{if(isCurrentAuthContext(ctx))openThread(e,opts);};
+  const refreshBtn=$('tmRefresh');
+  if(refreshBtn)refreshBtn.onclick=async()=>{
+    if(!isCurrentAuthContext(ctx)||openThreadId!==e.id)return;
+    saveThreadDraft(ctx,e); // unsent text survives refresh
+    refreshBtn.disabled=true;refreshBtn.textContent='Refreshing\u2026';
+    try{
+      const page2=await fetchMessagePage(ctx,e,0);
+      if(!page2)return;
+      if(page2.setupNeeded){openThread(e,opts);return;}
+      threadMessages=page2.rows;threadHasOlder=page2.hasOlder;
+      const wrap=$('tmMsgs'); // composer + file selection untouched
+      if(wrap){wrap.innerHTML=threadMessages.length
+        ?threadMessages.map(m=>bubbleHtml(m,e,ctx)).join('')
+        :'<p class="muted">No messages yet. Start the discussion below.</p>';
+        bindAttachButtons(wrap,ctx,e);scrollThreadBottom();}
+      markLoadedRead(ctx,e,threadMessages);
+    }catch(err){
+      const note=$('tm-read-note');
+      if(note&&isCurrentAuthContext(ctx)&&openThreadId===e.id)
+        note.textContent='Refresh failed: '+errText(err)+' Your unsent message is kept.';
+    }finally{if(document.contains(refreshBtn)){refreshBtn.disabled=false;refreshBtn.textContent='\u21BB Refresh';}}
+  };
+  const quoteSave=$('tmQuoteSave');
+  if(quoteSave)quoteSave.onclick=async()=>{
+    const qctx=captureAuthContext(false);
+    const st=$('tm-quote-status');
+    if(!qctx||qctx.uid!==ctx.uid||openThreadId!==e.id){if(st)st.textContent='Account changed \u2014 reply not saved.';return;}
+    quoteSave.disabled=true;if(st)st.textContent='Saving\u2026';
+    try{
+      const reply=$('tm-reply').value.trim(),quotation=$('tm-quotation').value.trim();
+      const {data:rows,error}=await sb.from('enquiries').update({reply,quotation})
+        .eq('id',e.id).eq('creator_id',qctx.uid).select('id,reply,quotation');
+      if(!isCurrentAuthContext(qctx)||openThreadId!==e.id)return;
+      if(error){if(st)st.textContent='Reply failed: '+error.message;return;}
+      if(!rows||!rows.length){if(st)st.textContent='Reply failed: this enquiry was not updated.';return;}
+      e.reply=rows[0].reply;e.quotation=rows[0].quotation;
+      if(st)st.textContent='Reply / Quotation saved \u2713';
+    }catch(err){if(st&&isCurrentAuthContext(qctx))st.textContent='Reply failed: '+errText(err);}
+    finally{if(document.contains(quoteSave))quoteSave.disabled=false;}
+  };
   if(!setupNeeded)markLoadedRead(ctx,e,msgs);
   const older=$('tmOlder');
   if(older)older.onclick=async()=>{
@@ -1593,6 +1669,7 @@ async function openThread(e){
       if(!stored||stored.enquiry_id!==e.id||stored.sender_id!==sendCtx.uid)
         throw new Error('Message could not be confirmed as stored.');
       if(pendingMessage===pending)pendingMessage=null;
+      clearThreadDraft(sendCtx,e);
       if(!isCurrentAuthContext(sendCtx)||openThreadId!==e.id)return; // persisted; don't render for another account
       openThread(e); // reload persisted thread — composer clears only now
     }catch(err){
