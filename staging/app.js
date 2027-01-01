@@ -517,10 +517,18 @@ const SEARCH_SYNONYMS={editor:['editing','edit'],editing:['editor','edit'],edit:
  producer:['production'],production:['producer'],colour:['color'],color:['colour'],
  film:['films','movie'],films:['film','movie'],movie:['film','films'],video:['videos'],videos:['video'],
  senior:['senoir'],senoir:['senior'],thumbnail:['thumbnails'],thumbnails:['thumbnail']};
-const searchText=x=>String(x??'').toLowerCase().replace(/[@_]+/g,' ');
+/* Unicode-safe: NFC-normalise, fold Latin diacritics only (Tamil/Devanagari
+   combining marks are untouched), drop ZWJ/ZWNJ so both sides match. */
+const searchText=x=>String(x??'').normalize('NFD')
+  .replace(/([A-Za-z\u00C0-\u024F])[\u0300-\u036F]+/g,'$1').normalize('NFC').toLowerCase()
+  .replace(/\u00DF/g,'ss').replace(/\u00E6/g,'ae').replace(/\u0153/g,'oe').replace(/\u00F8/g,'o')
+  .replace(/\u0111/g,'d').replace(/\u0142/g,'l').replace(/\u00FE/g,'th')
+  .replace(/[@_]+/g,' ').replace(/[\u200C\u200D]/g,'');
+const searchTokens=x=>searchText(x).split(/[^\p{L}\p{N}\p{M}]+/u)
+  .filter(t=>/[\p{L}\p{N}]/u.test(t));
 function searchMatch(haystack,query){
   const hay=' '+searchText(haystack)+' ';
-  const tokens=searchText(query).split(/[^a-z0-9]+/).filter(Boolean);
+  const tokens=searchTokens(query);
   return tokens.length>0&&tokens.every(t=>[t,...(SEARCH_SYNONYMS[t]||[])].some(a=>hay.includes(a)));
 }
 function creatorHaystack(c){
@@ -536,8 +544,52 @@ function workHaystack(w){
    Public fields only: city/rate come from public_profiles, which already
    masks hidden values; filters additionally require show_city/show_rates. */
 const splitList=x=>String(x||'').split(',').map(v=>v.trim()).filter(Boolean);
-const publicRate=c=>{if(!c||!c.show_rates||!c.rate)return null;
-  const n=Number(String(c.rate).replace(/[^0-9.]/g,''));return Number.isFinite(n)&&n>0?n:null;};
+/* Strict INR starting-rate parser. Accepts plain/₹/Rs/INR amounts,
+   Indian (1,00,000) and western (100,000) comma grouping, K/lakh
+   shorthand and ranges (starting rate = lower bound, never concatenated).
+   Foreign currencies and ambiguous/unsupported text return null, so they
+   are excluded from numeric filtering and never displayed as ₹ amounts.
+   The creator's original rate text on their profile is left untouched. */
+function parseInrRate(raw){
+  if(typeof raw==='number')return Number.isFinite(raw)&&raw>0&&raw<=1e9?raw:null;
+  let s=String(raw??'').trim().toLowerCase();
+  if(!s)return null;
+  if(/[$€£¥₽₩฿₱₺₴₸₾֏₼₾]|\b(?:usd|eur|gbp|aed|sar|qar|kwd|omr|bhd|aud|cad|nzd|sgd|hkd|jpy|cny|chf|dollars?|euros?|pounds?|dirhams?|riyals?|yen|yuan|francs?)\b/.test(s))return null;
+  const hadCurrency=/₹|(?:^|\s|\d)(?:inr|rs\.?|rupees?)(?:\s*\d|\s|$)/.test(s);
+  s=s.replace(/^(?:starting\s+(?:at|from)\s+|from\s+|approx\.?\s+|~\s*)/,'')
+     .replace(/\s*(?:onwards?|\+)\s*$/,'')
+     .replace(/\s*(?:per|\/)\s*[a-z][a-z ]*$/,'')
+     .replace(/\s*\/-\s*$/,'')
+     .replace(/\s*(?:onwards?|\+)\s*$/,'')
+     .replace(/₹/g,' ').replace(/(^|\s)(?:inr|rs\.?|rupees?)(?=\s*\d|\s|$)/g,'$1 ')
+     .replace(/(\d)\s*(?:inr|rs\.?|rupees?)$/,'$1')
+     .trim();
+  if(!s)return null;
+  const parts=s.split(/\s*(?:[-–—~]|\bto\b)\s*/);
+  if(parts.length>2||parts.some(p=>!p))return null;
+  const amount=p=>{
+    const m=p.match(/^(\d[\d,]*(?:\.\d+)?|\.\d+)\s*(k|lakhs?|lacs?)?$/);
+    if(!m)return null;
+    const int=m[1].split('.')[0];
+    if(int.includes(',')&&!/^\d{1,3}(?:,\d{3})+$/.test(int)&&!/^\d{1,2}(?:,\d{2})*,\d{3}$/.test(int))return null;
+    const mult=m[2]==='k'?1e3:m[2]?1e5:1;
+    const v=Number(m[1].replace(/,/g,''))*mult;
+    return Number.isFinite(v)&&v>0&&v<=1e9?{v,mult,plain:Number(m[1].replace(/,/g,''))}:null;
+  };
+  const a=amount(parts[0]);if(!a)return null;
+  if(parts.length===1){
+    if(!a.mult||a.mult===1){ /* bare decimal like "5.5" is ambiguous */
+      if(!Number.isInteger(a.v)&&!hadCurrency)return null;
+    }
+    return a.v;
+  }
+  const b=amount(parts[1]);if(!b)return null;
+  let low=a.v;
+  if(a.mult===1&&b.mult===1e3&&a.plain<1000)low=a.plain*1e3; /* "5-10k" */
+  if(low>b.v)return null; /* reversed range: ambiguous, exclude */
+  return low;
+}
+const publicRate=c=>!c||!c.show_rates?null:parseInrRate(c.rate);
 const discoveryActive=()=>!!(state.query||state.filters.skill||state.filters.availability||
   state.filters.language||state.filters.city||state.filters.rate);
 function creatorMatchesFilters(c){
@@ -546,14 +598,14 @@ function creatorMatchesFilters(c){
      !state.works.some(w=>w.creator_id===c.id&&w.category===state.cat))return false;
   if(f.skill&&!splitList(c.skills).some(v=>searchMatch(v,f.skill)))return false;
   if(f.availability==='available'&&!c.available)return false;
-  if(f.language&&!splitList(c.languages).some(v=>v.toLowerCase()===f.language.toLowerCase()))return false;
-  if(f.city&&!(c.show_city&&String(c.city||'').toLowerCase()===f.city.toLowerCase()))return false;
+  if(f.language&&!splitList(c.languages).some(v=>searchText(v).trim()===searchText(f.language).trim()))return false;
+  if(f.city&&!(c.show_city&&searchText(c.city).trim()===searchText(f.city).trim()))return false;
   if(f.rate){const r=publicRate(c);if(r===null||r>Number(f.rate))return false;}
   return true;
 }
 function relevanceScore(haystack,query){
   if(!query)return 0;const hay=' '+searchText(haystack)+' ';
-  return searchText(query).split(/[^a-z0-9]+/).filter(Boolean)
+  return searchTokens(query)
     .reduce((n,t)=>n+([t,...(SEARCH_SYNONYMS[t]||[])].some(a=>hay.includes(' '+a))?3:
       [t,...(SEARCH_SYNONYMS[t]||[])].some(a=>hay.includes(a))?1:0),0);
 }
@@ -583,13 +635,26 @@ function filteredWorks(){
   }),workHaystack);
 }
 function syncDiscoveryOptions(){
-  const fill=(id,values,label)=>{const el=$(id);if(!el)return;const cur=el.value;
+  /* Keep dropdown, underlying filter state and pagination in sync: if the
+     selected option no longer exists, reset the state too (not just the
+     visible control), otherwise results stay filtered by a hidden value. */
+  let changed=false;
+  const fill=(id,values,label,key)=>{const el=$(id);if(!el)return;
+    const cur=state.filters[key]||'';
     el.innerHTML='<option value="">'+label+'</option>'+values.map(v=>'<option>'+esc(v)+'</option>').join('');
-    el.value=values.includes(cur)?cur:'';};
+    el.value=values.includes(cur)?cur:'';
+    if(state.filters[key]!==el.value){state.filters[key]=el.value;changed=true;}};
+  const syncStatic=(id,allowed,key,fallback)=>{const el=$(id);if(!el)return;
+    if(!allowed.includes(state.filters[key])){state.filters[key]=fallback;changed=true;}
+    el.value=state.filters[key];};
   const uniq=a=>[...new Set(a)].sort((x,y)=>x.localeCompare(y));
-  fill('flt-skill',uniq(state.creators.flatMap(c=>splitList(c.skills))),'All skills');
-  fill('flt-language',uniq(state.creators.flatMap(c=>splitList(c.languages))),'All languages');
-  fill('flt-city',uniq(state.creators.filter(c=>c.show_city&&c.city).map(c=>String(c.city).trim())),'All cities');
+  fill('flt-skill',uniq(state.creators.flatMap(c=>splitList(c.skills))),'All skills','skill');
+  fill('flt-language',uniq(state.creators.flatMap(c=>splitList(c.languages))),'All languages','language');
+  fill('flt-city',uniq(state.creators.filter(c=>c.show_city&&c.city).map(c=>String(c.city).trim())),'All cities','city');
+  syncStatic('flt-availability',['','available'],'availability','');
+  syncStatic('flt-rate',['','1000','5000','10000','25000','50000'],'rate','');
+  syncStatic('flt-sort',['relevance','recent'],'sort','relevance');
+  if(changed)state.feedShow=12; /* result set changed: back to first page */
 }
 function clearDiscoveryFilters(){
   state.filters={skill:'',availability:'',language:'',city:'',rate:'',sort:'relevance'};
