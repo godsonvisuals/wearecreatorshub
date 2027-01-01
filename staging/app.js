@@ -1516,7 +1516,12 @@ async function fetchQuotations(ctx,e){
       sb.from('agreements').select('*').eq('enquiry_id',e.id).maybeSingle()]);
     if(!isCurrentAuthContext(ctx)||openThreadId!==e.id)return null; // stale discard
     if(qr.error||ar.error){
-      if(/quotations|agreements|relation|schema cache/i.test(((qr.error||ar.error)||{}).message||''))
+      // "Being set up" only when the tables truly do not exist yet. A
+      // schema mismatch (e.g. missing column) must surface as a real
+      // error, never be masked as setup-in-progress.
+      const qe=qr.error||ar.error;
+      if(qe.code==='PGRST205'||qe.code==='42P01'
+        ||/could not find the table|relation .* does not exist/i.test(qe.message||''))
         return {setupNeeded:true,quotes:[],agreement:null};
       return {setupNeeded:false,quotes:[],agreement:null,error:errText(qr.error||ar.error)};
     }
