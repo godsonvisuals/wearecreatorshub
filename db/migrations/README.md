@@ -1,5 +1,5 @@
 # Database migrations — applied status (staging xeipjbfdqdfwfnjoueur)
-Updated 2027-01-01 ~22:33 IST. Production: none of the Phase 2/3 staging
+Updated 2027-01-01 ~22:53 IST. Production: none of the Phase 2/3 staging
 migrations applied; production deploy not approved.
 Rule: run FULL files in Supabase SQL Editor, never shortened versions
 (shortened runs caused the Phase 3C/3D schema gaps found in audit).
@@ -54,7 +54,28 @@ Rule: run FULL files in Supabase SQL Editor, never shortened versions
   blocked, insert as withdrawn blocked; quotation issue/accept,
   post-agreement messaging + read_at preserved.
 
-## Prepared, not applied / superseded
+- `2027-01-01-no-close-after-agreement.sql` — applied 2027-01-01
+  (before ~22:53 IST re-probe). Independent re-test 46/47 PASS;
+  remaining issue was: Client could withdraw an enquiry after
+  agreement acceptance. Targeted trigger
+  `trg_enquiries_no_close_after_agreement` blocks
+  discussion_status -> withdrawn/declined when an agreements row
+  exists; post-agreement messaging preserved; cancellation stays
+  Phase 3F. Pre-fix probe `qc/no_close_after_agreement_probe.py`
+  confirmed live: post-agreement client withdraw 200 (status
+  withdrawn), creator decline 200 on a separate agreed enquiry.
+  Post-fix rerun 2027-01-01 ~22:53 IST: **13/13 PASS, RESULT PASS**
+  (dummy creator.a/client.a/client.b, staging only, production
+  untouched). Evidence: pre-agreement client withdraw + creator
+  decline still allowed (200); post-agreement client withdraw 403
+  "discussion cannot be withdrawn or declined after agreement
+  acceptance", status stayed discussing; outsider withdraw no-op
+  (200 []); post-agreement creator decline 403, status stayed
+  discussing; quotation issue/accept preserved; post-agreement
+  client + creator messaging and recipient read_at preserved;
+  agreement still present/active after close attempts.
+
+## Superseded
 - `2027-01-01-phase2-final-constraints.sql` — partially superseded by
   audit corrections.
 - `2027-01-01-phase3a-saved-creators-rls-fix.sql` — superseded.
@@ -63,6 +84,8 @@ Rule: run FULL files in Supabase SQL Editor, never shortened versions
 ## Pending
 - Validate profiles CHECKs (NOT VALID) after invalid-row check.
 - Reconcile live staging schema into reproducible production migration.
-- Commit to GitHub repo: `2027-01-01-message-tamper-discussion-transition-enforcement.sql`,
-  `qc/message_tamper_discussion_transition_probe.py` and this updated
-  README (earlier audit/, db/, qc/ batches committed 2027-01-01).
+- Commit to GitHub repo: `2027-01-01-no-close-after-agreement.sql`,
+  `qc/no_close_after_agreement_probe.py` and this updated README
+  (message-tamper migration + probe committed 2027-01-01 as
+  `63d1dec` / `d50e299`; earlier audit/, db/, qc/ batches also
+  committed 2027-01-01).
