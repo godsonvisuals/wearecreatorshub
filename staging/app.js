@@ -160,6 +160,7 @@ const messageOpsInFlight=new Set(); // 'uid:enquiryId'
 let openThreadId=null,threadMessages=[],threadEnquiry=null;
 let threadHasOlder=false,threadLoadingOlder=false;
 let unreadCounts=new Map(); // enquiryId -> unread count for the CURRENT account only
+let agreedEnquiryIds=new Set(); // enquiryIds with an accepted agreement, CURRENT account only
 let pendingMessage=null; // {key,uid,enquiryId,clientMsgId,path,uploaded} — genuine idempotent retry
 const THREAD_PAGE=50;
 let publishInFlight=false;
@@ -199,7 +200,7 @@ function clearPrivateClientDom(){ // ALL private content dies on logout/account 
   // dashboard, shortlist, enquiry list, open thread and the discuss/brief form.
   openThreadId=null;threadMessages=[];threadEnquiry=null;
   threadHasOlder=false;threadLoadingOlder=false;
-  unreadCounts=new Map();sentEnquiryKeys.clear();
+  unreadCounts=new Map();agreedEnquiryIds=new Set();sentEnquiryKeys.clear();
   if(pendingMessage&&pendingMessage.uploaded&&pendingMessage.path)
     queueOrphanUpload(pendingMessage.uid,pendingMessage.path);
   pendingMessage=null;
@@ -1059,7 +1060,8 @@ async function toggleSaved(creatorId){
     alert('Saved creators: '+errText(e));return false;
   }finally{savedOpsInFlight.delete(opKey);}
 }
-function enquiryNextAction(e,hasIssuedQuote){
+function enquiryNextAction(e,hasIssuedQuote,hasAgreement){
+  if(hasAgreement)return 'Agreement accepted \u2014 project workspace arrives in Phase 3E';
   if(hasIssuedQuote)return 'Review and accept the quotation in Project Enquiries';
   if(e.quotation)return 'Review the quotation in Project Enquiries';
   if(e.reply)return 'Read the creator reply in Project Enquiries';
@@ -1141,22 +1143,27 @@ async function loadDashboard(){
   if(!isCurrentAuthContext(ctx))return;
   if(counts)unreadCounts=counts;
   if($('view-dashboard').hidden)return;
-  const awaiting=enquiries.filter(e=>!e.reply&&!e.quotation).length;
   let issuedQuoteFor=new Set();
   try{const qr=await sb.from('quotations').select('enquiry_id').eq('status','issued');
     if(!isCurrentAuthContext(ctx))return;
     if(!qr.error)issuedQuoteFor=new Set((qr.data||[]).map(x=>x.enquiry_id));}catch{}
-  const quoted=enquiries.filter(e=>issuedQuoteFor.has(e.id)||e.quotation).length;
+  const agreedIds=await fetchAgreedEnquiryIds(ctx);
+  if(!isCurrentAuthContext(ctx))return;
+  if(agreedIds)agreedEnquiryIds=agreedIds;
+  const awaiting=enquiries.filter(e=>!agreedEnquiryIds.has(e.id)&&!e.reply&&!e.quotation).length;
+  const quoted=enquiries.filter(e=>!agreedEnquiryIds.has(e.id)&&(issuedQuoteFor.has(e.id)||e.quotation)).length;
+  const openDiscussions=enquiries.filter(e=>displayStatus(e)==='discussing').length;
+  const activeProjects=enquiries.filter(e=>agreedEnquiryIds.has(e.id)).length;
   const {active}=savedCreatorRows();
   const metric=(n,label)=>'<div><b>'+n+'</b><span>'+label+'</span></div>';
   box.innerHTML='<p class="muted">Welcome, '+esc(ctx.company||ctx.name)
     +'. Your projects, shortlist and next actions in one place.</p>'
     +'<div class="rate">'
-    +metric(enquiries.length,'Open discussions')
+    +metric(openDiscussions,'Open discussions')
     +metric(awaiting,'Awaiting creator reply')
     +metric(quoted,'Quotations received')
     +metric(state.savedError?'—':active.length,'Saved creators')
-    +metric(0,'Active projects')+metric(0,'Completed projects')
+    +metric(activeProjects,'Active projects')+metric(0,'Completed projects')
     +'</div>'
     +'<p><button class="btn primary" data-nav="creators">Discover Creators</button> '
     +'<button class="btn ghost" data-nav="saved">Saved Creators</button> '
@@ -1165,13 +1172,16 @@ async function loadDashboard(){
     +'<h3>Project discussions</h3>'
     +(enquiries.length?enquiries.map(e=>'<div class="msg"><b>'+esc(e.need)+'</b> '
        +'<span class="badge" data-unread-for="'+esc(e.id)+'" '+(unreadCounts.get(e.id)?'':'hidden')+'>'+(unreadCounts.get(e.id)||0)+' unread</span> '
-       +'<span class="muted">with '+esc(e.creator_name)+' · '+esc(e.budget)+' · '+esc(e.timeline)+'</span>'
-       +'<p class="muted">Next action: '+esc(enquiryNextAction(e,issuedQuoteFor.has(e.id)))+'</p>'
+       +'<span class="muted">with '+esc(e.creator_name)+' · '+esc(e.budget)+' · '+esc(e.timeline)+' · '+esc(displayStatus(e))+'</span>'
+       +'<p class="muted">Next action: '+esc(enquiryNextAction(e,issuedQuoteFor.has(e.id),agreedEnquiryIds.has(e.id)))+'</p>'
        +(e.quotation?'<p>Quotation: '+esc(e.quotation)+'</p>':e.reply?'<p>Reply: '+esc(e.reply)+'</p>':'')
        +'</div>').join('')
       :'<p class="muted">No project discussions yet. Discover a creator and choose Discuss Project to start one.</p>')
     +'<h3>Active &amp; completed projects</h3>'
-    +'<p class="muted">No projects yet. Accept a creator quotation in Project Enquiries to create your agreement. The project workspace arrives in Phase 3E, and no payment is taken in Phase 3.</p>'
+    +(activeProjects
+      ?'<p class="muted">'+activeProjects+' agreed project'+(activeProjects===1?'':'s')
+       +'. The project workspace arrives in Phase 3E, and no payment has been taken in Phase 3.</p>'
+      :'<p class="muted">No projects yet. Accept a creator quotation in Project Enquiries to create your agreement. The project workspace arrives in Phase 3E, and no payment is taken in Phase 3.</p>')
     +'<h3>Saved creators</h3>'+savedListHtml();
   bindNav(box);bindSavedList(box,loadDashboard);
 }
@@ -1300,6 +1310,22 @@ function syncUnreadBadge(enquiryId){ // badge in the enquiry list follows unread
 }
 const fmtTime=x=>{try{return new Date(x).toLocaleString([],{dateStyle:'medium',timeStyle:'short'})}catch{return ''}};
 const threadStatus=e=>e.discussion_status||'discussing';
+// Agreement acceptance does not change enquiries.discussion_status (it stays
+// 'discussing'), so the UI must derive 'agreed' from the agreements table —
+// otherwise an agreed project still reads 'discussing' in list/header/dashboard.
+function displayStatus(e){return agreedEnquiryIds.has(e.id)?'agreed':threadStatus(e);}
+async function fetchAgreedEnquiryIds(ctx){
+  try{
+    const r=await sb.from('agreements').select('enquiry_id');
+    if(!isCurrentAuthContext(ctx))return null;
+    if(r.error)return null; // pre-migration: keep prior state, never fake 'agreed'
+    return new Set((r.data||[]).map(x=>x.enquiry_id));
+  }catch{return null;}
+}
+function syncEnquiryStatusLabel(enquiryId){
+  document.querySelectorAll('[data-status-for="'+enquiryId+'"]').forEach(el=>{
+    el.textContent=agreedEnquiryIds.has(enquiryId)?'agreed':el.textContent;});
+}
 async function loadEnquiries(){
   const box=$('enquiryList');
   const ctx=captureAuthContext(false);
@@ -1313,6 +1339,9 @@ async function loadEnquiries(){
     const counts=await fetchUnreadCounts(ctx);
     if(!isCurrentAuthContext(ctx))return;
     if(counts)unreadCounts=counts; // pre-migration: keep prior badges, thread shows setup note
+    const agreedIds=await fetchAgreedEnquiryIds(ctx);
+    if(!isCurrentAuthContext(ctx))return;
+    if(agreedIds)agreedEnquiryIds=agreedIds;
   }catch(e){if(isCurrentAuthContext(ctx))box.innerHTML='<p class="muted">Could not load enquiries: '+esc(errText(e))+'</p>';return}
   box.innerHTML=data.length
     ?'<div class="chat-layout"><div class="chat-list" role="listbox" aria-label="Project conversations">'
@@ -1320,7 +1349,7 @@ async function loadEnquiries(){
       <b>${esc(ctx.uid===e.client_id?e.creator_name:e.client_name)}</b>
       <span class="badge" data-unread-for="${esc(e.id)}" ${unreadCounts.get(e.id)?'':'hidden'}>${unreadCounts.get(e.id)||0} unread</span>
       <p>${esc(e.need)}${e.project_type?' · '+esc(e.project_type):''}</p>
-      <p class="muted">${esc(e.budget)} · ${esc(e.timeline)} · ${esc(threadStatus(e))}</p>
+      <p class="muted">${esc(e.budget)} · ${esc(e.timeline)} · <span data-status-for="${esc(e.id)}">${esc(displayStatus(e))}</span></p>
       <button class="btn primary" data-thread="${esc(e.id)}">Open Discussion</button>
       ${e.creator_id===ctx.uid?`<button class="btn ghost" data-reply="${esc(e.id)}">Reply / Quotation</button>`:''}</div>`).join('')
      +'</div><div id="threadBox" class="chat-pane"><p class="muted chat-empty">Select a conversation to open the private project chat.</p></div></div>'
@@ -1756,6 +1785,7 @@ async function openThread(e,opts){
   if(!page)return; // stale response discarded
   const qdata=await fetchQuotations(ctx,e);
   if(!qdata)return; // stale response discarded
+  if(qdata.agreement){agreedEnquiryIds.add(e.id);syncEnquiryStatusLabel(e.id);}
   const setupNeeded=page.setupNeeded,msgs=page.rows;
   threadMessages=msgs;threadHasOlder=page.hasOlder;
   const other=ctx.uid===e.client_id?e.creator_name:e.client_name;
@@ -1770,10 +1800,10 @@ async function openThread(e,opts){
   box.innerHTML='<div class="msg thread chat-thread">'
     +'<div class="chat-head"><div><h3>'+esc(other)+'</h3>'
     +'<p class="muted">'+esc(e.need)+' · '+esc(e.budget)+' · '+esc(e.timeline)
-    +(e.deadline?' · deadline '+esc(e.deadline):'')+' · Status: '+esc(threadStatus(e))+'</p></div>'
+    +(e.deadline?' · deadline '+esc(e.deadline):'')+' · Status: '+esc(displayStatus(e))+'</p></div>'
     +'<button class="btn ghost" id="tmRefresh" type="button">\u21BB Refresh</button></div>'
     +'<details class="chat-brief"><summary>Project brief</summary>'+brief+'</details>'
-    +(ctx.uid===e.creator_id&&!closed
+    +(ctx.uid===e.creator_id&&!closed&&!qdata.agreement
       ?'<details class="chat-quote" id="tmQuoteBox"'+(opts&&opts.showQuotation?' open':'')+'><summary>Reply / Quotation</summary>'
        +'<label>Creator reply<textarea id="tm-reply" maxlength="4000" placeholder="Your reply to this enquiry\u2026">'+esc(e.reply||'')+'</textarea></label>'
        +'<label>Quotation (optional)<input id="tm-quotation" maxlength="500" placeholder="e.g. \u20B915,000 \u00B7 delivery in 1 week" value="'+esc(e.quotation||'')+'"></label>'
@@ -1794,7 +1824,8 @@ async function openThread(e,opts){
        +'<textarea id="tm-body" maxlength="4000" rows="2" placeholder="Type a project message\u2026 (Enter to send, Shift+Enter for new line)">'+esc(draft)+'</textarea>'
        +'<button class="btn primary" id="tmSend" type="button">Send</button></div>'
        +'<p class="muted" id="tm-file-name"></p>'
-       +(ctx.uid===e.creator_id?'<button class="btn ghost" id="tmDecline">Decline politely</button>'
+       +(qdata.agreement?''
+         :ctx.uid===e.creator_id?'<button class="btn ghost" id="tmDecline">Decline politely</button>'
          :'<button class="btn ghost" id="tmWithdraw">Withdraw enquiry</button>')
        +'<p id="tm-status" role="status"></p>')
     +'</div>';
