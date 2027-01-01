@@ -6,7 +6,7 @@ const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 const CATS=['All Work','Video Editing','AI Commercials','Animation','Design','Wedding Films','Music Video','Photography','Motion Graphics','Color Grading','Thumbnail Design','3D & VFX','Web Design','Art','Script Writing'];
 
 /* ===== State (auth only from Supabase session) ===== */
-const state={user:null,profile:null,profileError:'',works:[],creators:[],cat:'All Work',query:'',role:'Creator'};
+const state={user:null,profile:null,profileError:'',works:[],creators:[],cat:'All Work',query:'',role:'Creator',saved:new Map(),savedFor:null,savedError:''};
 
 /* ===== Security helpers ===== */
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -190,6 +190,15 @@ function show(view){
     else $('si-msg').textContent='Sign in with a Creator account to build your portfolio website.';
     return;
   }
+  if((view==='dashboard'||view==='saved')&&!isClient()){ // Phase 3A: client workspace only
+    const signedIn=!!state.user;
+    view=signedIn?'home':'signin';
+    document.querySelectorAll('.view').forEach(v=>v.hidden=true);
+    $('view-'+view).hidden=false;window.scrollTo(0,0);
+    if(signedIn)$('feedMsg').textContent=state.profile?'The Client Dashboard is for Client accounts.':'Your profile is still loading — please try again in a moment.';
+    else $('si-msg').textContent='Sign in with a Client account to open your dashboard and saved creators.';
+    return;
+  }
   if(view==='publish'&&!isCreator()){ // form itself requires a Creator sign-in, not just submit
     const signedIn=!!state.user;
     view=signedIn?'home':'signin';
@@ -206,12 +215,14 @@ function show(view){
    register:'Create Account — We Are Creators',recovery:'Reset Password — We Are Creators',settings:'Settings — We Are Creators',
    builder:'Portfolio Builder — We Are Creators',earnings:'Earnings — We Are Creators',about:'About — We Are Creators',
    terms:'Terms & Conditions — We Are Creators',privacy:'Privacy Policy — We Are Creators',feedback:'Give Feedback — We Are Creators',
-   discuss:'Discuss Project — We Are Creators'};
+   discuss:'Discuss Project — We Are Creators',dashboard:'Client Dashboard — We Are Creators',saved:'Saved Creators — We Are Creators'};
   if(titles[view])document.title=titles[view];
   if(view==='enquiries')loadEnquiries();
   if(view==='settings')fillSettings();
   if(view==='builder')fillBuilder();
   if(view==='creators'){renderCreators();loadCreators().then(renderCreators);}
+  if(view==='dashboard')loadDashboard();
+  if(view==='saved')loadSavedView();
 }
 function requireAuth(next){
   if(state.user)return true;
@@ -273,6 +284,11 @@ function renderAuth(){
   else{chip.textContent='';btn.hidden=false;out.hidden=true;if(mOut)mOut.hidden=true;}
   const mineBtn=$('myProfileBtn');if(mineBtn)mineBtn.textContent=isClient()?'My Profile':'My Portfolio';
   const bb=$('builderBtn');if(bb)bb.hidden=!isCreator();
+  for(const id of ['dashboardBtn','savedBtn','mobileDashboardBtn']){const el=$(id);if(el)el.hidden=!isClient();}
+  const eb=$('earningsBtn');if(eb)eb.hidden=isClient(); // earnings are a creator view
+  const mp=$('mobilePublishBtn');if(mp)mp.hidden=isClient();
+  if(isClient()&&state.savedFor!==state.user.id)loadSaved(); // private shortlist, own account only
+  if(!isClient()){state.saved=new Map();state.savedFor=null;state.savedError='';} // never leak across accounts
   const sv=$('view-settings');if(sv&&!sv.hidden)fillSettings();
 }
 async function signIn(){
@@ -640,7 +656,7 @@ async function openProfile(creatorId){
        ${p.skills?`<div><b>${esc(p.skills)}</b><span>Skills</span></div>`:''}
        ${p.languages?`<div><b>${esc(p.languages)}</b><span>Languages</span></div>`:''}</div>
        ${p.username?'<button class="btn ghost" id="pShare">Copy Portfolio Link</button><button class="btn ghost" id="pSite">View Portfolio Website</button>':''}
-       ${!own&&(!state.profile||isClient())?'<button class="btn primary" id="pDiscuss">Discuss Project</button>':''}`}
+       ${!own&&(!state.profile||isClient())?'<button class="btn primary" id="pDiscuss">Discuss Project</button>':''}${!own&&!client?saveBtnHtml(p.id):''}`}
    ${own&&!client?'<button class="btn ghost" data-nav="builder">Portfolio Builder</button>':''}
    ${own?'<button class="btn ghost" data-nav="settings">Edit Profile / Settings</button>':''}
    ${client?'':`<h3>Portfolio</h3>${worksError?'<p class="muted">Could not refresh this portfolio: '+esc(worksError)+' Showing the last loaded work.</p>':''}<div class="grid">${mine.length?mine.map(cardHtml).join(''):'<p class="muted">No work published yet.</p>'}</div>`}`;
@@ -650,6 +666,7 @@ async function openProfile(creatorId){
     else{setPendingDiscuss({id:p.id,name:p.name});state.role='Client';
      document.querySelectorAll('.role').forEach(r=>r.classList.toggle('active',r.dataset.role==='Client'));
      show('signin');$('si-msg').textContent='Sign in with a Client account to discuss a project with '+p.name+'.';}};
+  bindSaveBtns($('view-profile'));
   const site=$('pSite');if(site)site.onclick=()=>openPortfolioByUsername(p.username);
   const sh=$('pShare');if(sh)sh.onclick=async()=>{const url=profileShareUrl(p.username);
     try{await navigator.clipboard.writeText(url);sh.textContent='Link Copied ✓';}
@@ -702,6 +719,7 @@ function renderPortfolio(p,mine,worksError,cfg,isPreview){ // 2B/2C page + 2D se
   const own=state.user&&state.user.id===p.id;
   const cats=['All Work',...new Set(mine.map(w=>w.category).filter(Boolean))];
   const ownerBtns=own?'<button class="btn ghost" data-nav="builder">Portfolio Builder</button><button class="btn ghost" data-nav="settings">Edit Profile / Settings</button>':'';
+  const saveBtn=!own&&!isPreview?saveBtnHtml(p.id):'';
   const discussBtn=own?ownerBtns
     :!S.discuss.on?''
     :isClient()||!state.profile?'<button class="btn primary pf-discuss-btn">Discuss Project</button>'
@@ -742,8 +760,8 @@ function renderPortfolio(p,mine,worksError,cfg,isPreview){ // 2B/2C page + 2D se
   const heroSec=S.hero.on?`<div class="pf-hero"><p class="tag">@${esc(p.username||'')}${p.show_city&&p.city?' · '+esc(p.city):''}${p.available?' · ● Available now':''}</p>
     <h1>${esc(S.hero.title||p.name)}</h1>${(S.hero.sub||p.headline)?'<p class="pf-head">'+esc(S.hero.sub||p.headline)+'</p>':''}
     ${p.about?'<p class="muted">'+esc(p.about)+'</p>':''}
-    <p>${discussBtn} ${shareRow}</p></div>`
-    :'<p>'+discussBtn+' '+shareRow+'</p>';
+    <p>${discussBtn} ${saveBtn} ${shareRow}</p></div>`
+    :'<p>'+discussBtn+' '+saveBtn+' '+shareRow+'</p>';
   box.innerHTML=`<div class="${pfWrapClass(p)}" style="${pfWrapStyle(p)}"><div class="pf-inner">
    ${isPreview?'<div class="pf-preview-bar"><b>Draft preview — only you can see this.</b> <button class="btn ghost" data-nav="builder">Back to Builder</button></div>':''}
    <div class="pf-nav"><b>${logo?'<img class="pf-logo" src="'+esc(logo)+'" alt="" referrerpolicy="no-referrer" onerror="this.remove()">':''}${esc(p.name)}</b><nav>${S.featured.on?'<a class="link" href="#pf-work">Work</a>':''}${S.about.on?'<a class="link" href="#pf-about">About</a>':''}${discussBtn}</nav></div>
@@ -769,6 +787,7 @@ function renderPortfolio(p,mine,worksError,cfg,isPreview){ // 2B/2C page + 2D se
     setPendingDiscuss({id:p.id,name:p.name});
     state.role='Client';document.querySelectorAll('.role').forEach(r=>r.classList.toggle('active',r.dataset.role==='Client'));
     show('signin');$('si-msg').textContent='Sign in with a Client account to discuss a project with '+p.name+'.';});
+  bindSaveBtns(box);
   const sh=$('pfShare');if(sh)sh.onclick=async()=>{const url=profileShareUrl(p.username);
     try{await navigator.clipboard.writeText(url);sh.textContent='Link Copied ✓';}catch{prompt('Copy portfolio link',url);}};
   const ns=$('pfNativeShare');if(ns)ns.onclick=async()=>{const url=profileShareUrl(p.username);
@@ -780,6 +799,162 @@ function renderCreators(){
   $('creatorList').innerHTML=(creatorsError?'<p class="muted">'+esc(creatorsError)+'</p>':'')+(state.creators.length?state.creators.map(creatorCardHtml).join('')
    :'<p class="muted">First creators are joining soon.</p>');
   $('creatorList').querySelectorAll('[data-creator]').forEach(el=>el.onclick=()=>openProfile(el.dataset.creator));
+}
+
+/* ===== Phase 3A: private saved creators (Client only) =====
+   saved_creators is owner-only at RLS level; removed_at gives safe
+   remove/restore. Pre-migration the table is absent: every path fails
+   soft with a clear message and nothing else breaks. */
+async function loadSaved(){
+  if(!isClient())return;
+  const uid=state.user.id;
+  try{
+    const {data,error}=await sb.from('saved_creators').select('creator_id,created_at,removed_at')
+      .eq('client_id',uid).order('created_at',{ascending:false});
+    if(error)throw error;
+    if(!state.user||state.user.id!==uid)return; // account switched mid-load
+    state.saved=new Map((data||[]).map(r=>[r.creator_id,r]));state.savedFor=uid;state.savedError='';
+  }catch(e){
+    if(!state.user||state.user.id!==uid)return;
+    state.saved=new Map();state.savedFor=uid;
+    state.savedError='Saved creators could not be loaded: '+errText(e);
+  }
+}
+const isSaved=id=>{const r=state.saved.get(id);return !!(r&&!r.removed_at);};
+function saveBtnHtml(id){
+  if(!isClient()||(state.user&&state.user.id===id))return '';
+  return '<button class="btn ghost" data-save="'+esc(id)+'">'+(isSaved(id)?'★ Saved':'☆ Save Creator')+'</button>';
+}
+function bindSaveBtns(root,after){
+  (root||document).querySelectorAll('[data-save]').forEach(el=>el.onclick=async()=>{
+    const id=el.dataset.save;el.disabled=true;
+    const ok=await toggleSaved(id);
+    if(ok&&after)after();else if(ok){el.textContent=isSaved(id)?'★ Saved':'☆ Save Creator';el.disabled=false;}
+    else el.disabled=false;
+  });
+}
+async function toggleSaved(creatorId){
+  if(!isClient()){alert('Only Client accounts can save creators to a private shortlist.');return false;}
+  if(state.user.id===creatorId)return false;
+  try{
+    if(isSaved(creatorId)){
+      const {data:rows,error}=await sb.from('saved_creators')
+        .update({removed_at:new Date().toISOString()})
+        .eq('client_id',state.user.id).eq('creator_id',creatorId).select('creator_id,removed_at');
+      if(error)throw error;
+      if(!rows||!rows.length)throw new Error('This saved creator was not updated. Please refresh.');
+      state.saved.set(creatorId,{...(state.saved.get(creatorId)||{creator_id:creatorId}),removed_at:rows[0].removed_at});
+    }else{ // insert, or restore a previously removed row (deduplicated by PK)
+      const {data:rows,error}=await sb.from('saved_creators')
+        .upsert({client_id:state.user.id,creator_id:creatorId,removed_at:null},
+          {onConflict:'client_id,creator_id'})
+        .select('creator_id,created_at,removed_at');
+      if(error)throw error;
+      if(!rows||!rows.length)throw new Error('This creator was not saved. Please try again.');
+      state.saved.set(creatorId,rows[0]);
+    }
+    state.savedFor=state.user.id;state.savedError='';return true;
+  }catch(e){alert('Saved creators: '+errText(e));return false;}
+}
+function enquiryNextAction(e){
+  if(e.quotation)return 'Review the quotation in Project Enquiries';
+  if(e.reply)return 'Read the creator reply in Project Enquiries';
+  return 'Awaiting creator reply';
+}
+async function fetchDashboardData(){
+  const [enq]=await Promise.all([
+    sb.from('enquiries').select('*').eq('client_id',state.user.id)
+      .order('created_at',{ascending:false}),
+    loadSaved(),loadCreators()]);
+  if(enq.error)throw enq.error;
+  const enquiries=(enq.data||[]).slice().sort((a,b)=>
+    String(b.updated_at||b.created_at||'').localeCompare(String(a.updated_at||a.created_at||'')));
+  return enquiries;
+}
+function savedCreatorRows(){
+  const byId=new Map(state.creators.map(c=>[c.id,c]));
+  const active=[],removed=[];
+  for(const r of state.saved.values()){
+    const c=byId.get(r.creator_id);
+    (r.removed_at?removed:active).push({row:r,creator:c||null});
+  }
+  return {active,removed};
+}
+function savedListHtml(){
+  if(state.savedError)return '<p class="muted">'+esc(state.savedError)+'</p>'
+    +'<button class="btn ghost" data-retry-saved>Try Again</button>';
+  const {active,removed}=savedCreatorRows();
+  const item=({creator:c,row:r})=>c
+    ?'<div class="msg"><b>'+esc(c.name)+'</b>'+(c.username?' <span class="muted">@'+esc(c.username)+'</span>':'')
+     +'<p class="muted">'+esc([c.headline,c.skills,c.show_city?c.city:'',c.available?'● Available now':''].filter(Boolean).join(' · '))+'</p>'
+     +(r.removed_at
+       ?'<button class="btn ghost" data-save="'+esc(c.id)+'">Restore</button>'
+       :'<button class="btn ghost" data-open-creator="'+esc(c.id)+'">View Profile</button> '
+        +(c.username?'<button class="btn ghost" data-open-portfolio="'+esc(c.username)+'">View Portfolio Website</button> ':'')
+        +'<button class="btn primary" data-discuss-creator="'+esc(c.id)+'" data-discuss-name="'+esc(c.name)+'">Discuss Project</button> '
+        +'<button class="btn ghost" data-save="'+esc(c.id)+'">Remove</button>')
+     +'</div>'
+    :'<div class="msg"><p class="muted">A saved creator is no longer publicly listed.</p>'
+     +(r.removed_at?'':'<button class="btn ghost" data-save="'+esc(r.creator_id)+'">Remove</button>')+'</div>';
+  return (active.length?active.map(item).join('')
+      :'<p class="muted">No saved creators yet. Open a creator profile and choose Save Creator — your shortlist stays private.</p>')
+    +(removed.length?'<h3>Recently removed</h3>'+removed.map(item).join(''):'');
+}
+function bindSavedList(box,after){
+  bindSaveBtns(box,after);
+  box.querySelectorAll('[data-open-creator]').forEach(el=>el.onclick=()=>openProfile(el.dataset.openCreator));
+  box.querySelectorAll('[data-open-portfolio]').forEach(el=>el.onclick=()=>openPortfolioByUsername(el.dataset.openPortfolio));
+  box.querySelectorAll('[data-discuss-creator]').forEach(el=>el.onclick=()=>openDiscuss(el.dataset.discussCreator,el.dataset.discussName));
+  box.querySelectorAll('[data-retry-saved]').forEach(el=>el.onclick=after);
+}
+async function loadSavedView(){
+  const box=$('savedBox');if(!box||!isClient())return;
+  box.innerHTML='<p class="muted">Loading your saved creators…</p>';
+  await Promise.all([loadSaved(),loadCreators()]);
+  if($('view-saved').hidden)return;
+  box.innerHTML=savedListHtml();bindSavedList(box,loadSavedView);
+}
+async function loadDashboard(){
+  const box=$('dashboardBox');if(!box||!isClient())return;
+  box.innerHTML='<p class="muted">Loading your workspace…</p>';
+  let enquiries;
+  try{enquiries=await fetchDashboardData();}
+  catch(e){
+    if($('view-dashboard').hidden)return;
+    box.innerHTML='<p class="muted">Your dashboard could not be loaded: '+esc(errText(e))
+      +' This is a loading problem, not an empty dashboard.</p>'
+      +'<button class="btn ghost" id="dashRetry">Try Again</button>';
+    $('dashRetry').onclick=loadDashboard;return;
+  }
+  if($('view-dashboard').hidden)return;
+  const awaiting=enquiries.filter(e=>!e.reply&&!e.quotation).length;
+  const quoted=enquiries.filter(e=>e.quotation).length;
+  const {active}=savedCreatorRows();
+  const metric=(n,label)=>'<div><b>'+n+'</b><span>'+label+'</span></div>';
+  box.innerHTML='<p class="muted">Welcome, '+esc(state.profile.company||state.profile.name)
+    +'. Your projects, shortlist and next actions in one place.</p>'
+    +'<div class="rate">'
+    +metric(enquiries.length,'Open discussions')
+    +metric(awaiting,'Awaiting creator reply')
+    +metric(quoted,'Quotations received')
+    +metric(state.savedError?'—':active.length,'Saved creators')
+    +metric(0,'Active projects')+metric(0,'Completed projects')
+    +'</div>'
+    +'<p><button class="btn primary" data-nav="creators">Discover Creators</button> '
+    +'<button class="btn ghost" data-nav="saved">Saved Creators</button> '
+    +'<button class="btn ghost" data-nav="enquiries">Project Enquiries</button> '
+    +'<button class="btn ghost" data-nav="settings">Settings</button></p>'
+    +'<h3>Project discussions</h3>'
+    +(enquiries.length?enquiries.map(e=>'<div class="msg"><b>'+esc(e.need)+'</b> '
+       +'<span class="muted">with '+esc(e.creator_name)+' · '+esc(e.budget)+' · '+esc(e.timeline)+'</span>'
+       +'<p class="muted">Next action: '+esc(enquiryNextAction(e))+'</p>'
+       +(e.quotation?'<p>Quotation: '+esc(e.quotation)+'</p>':e.reply?'<p>Reply: '+esc(e.reply)+'</p>':'')
+       +'</div>').join('')
+      :'<p class="muted">No project discussions yet. Discover a creator and choose Discuss Project to start one.</p>')
+    +'<h3>Active &amp; completed projects</h3>'
+    +'<p class="muted">No projects yet. A project workspace begins after you accept a creator quotation — that step arrives in a later phase, and no payment is taken in Phase 3.</p>'
+    +'<h3>Saved creators</h3>'+savedListHtml();
+  bindNav(box);bindSavedList(box,loadDashboard);
 }
 
 /* ===== Enquiries (participant IDs) ===== */

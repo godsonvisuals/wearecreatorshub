@@ -33,6 +33,8 @@
 <aside class="sidebar">
  <button data-nav="home">Home</button>
  <button data-nav="creators">Creators</button>
+ <button data-nav="dashboard" id="dashboardBtn" hidden>Client Dashboard</button>
+ <button data-nav="saved" id="savedBtn" hidden>Saved Creators</button>
  <button data-nav="enquiries">Project Enquiries</button>
  <button data-nav="safestart" class="lime-outline">✦ SafeStart <small>Demo</small></button>
  <h4>Categories</h4><div id="sideCats"></div>
@@ -40,7 +42,7 @@
  <button id="myProfileBtn">My Portfolio</button>
  <button data-nav="builder" id="builderBtn" hidden>Portfolio Builder</button>
  <button data-nav="settings">Settings</button>
- <button data-nav="earnings">Earnings</button>
+ <button data-nav="earnings" id="earningsBtn">Earnings</button>
  <button id="logoutBtn" hidden>Logout</button>
  <h4>Platform</h4>
  <button data-nav="about">About</button>
@@ -60,6 +62,8 @@
  <section id="view-portfolio" class="view" hidden></section>
  <section id="view-creators" class="view" hidden><h2>Creators</h2><div id="creatorList" class="grid"></div></section>
  <section id="view-discuss" class="view" hidden></section>
+ <section id="view-dashboard" class="view" hidden><h2>Client <em>Dashboard</em></h2><div id="dashboardBox"><p class="muted">Loading your workspace…</p></div></section>
+ <section id="view-saved" class="view" hidden><h2>Saved <em>Creators</em></h2><p class="muted">Your private shortlist. Creators cannot see who saved them, and there are no public counts.</p><div id="savedBox"><p class="muted">Loading…</p></div></section>
  <section id="view-enquiries" class="view" hidden><h2>Project Enquiries</h2><div id="enquiryList"></div></section>
  <section id="view-safestart" class="view" hidden>
   <h2>SafeStart <span class="badge">Demonstration</span></h2>
@@ -224,7 +228,7 @@
 </main></div>
 <nav class="bottomnav">
  <button data-nav="home">Home</button><button data-nav="creators">Creators</button>
- <button data-nav="publish">Publish</button><button data-nav="enquiries">Enquiries</button>
+ <button data-nav="publish" id="mobilePublishBtn">Publish</button><button data-nav="dashboard" id="mobileDashboardBtn" hidden>Dashboard</button><button data-nav="enquiries">Enquiries</button>
  <button id="mobileProfileBtn">Profile</button><button data-nav="terms">Terms</button>
  <button data-nav="privacy">Privacy</button><button data-nav="feedback">Feedback</button>
  <button id="mobileLogoutBtn" hidden>Logout</button>
