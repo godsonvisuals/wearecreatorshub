@@ -1464,10 +1464,30 @@ function bindAttachButtons(root,ctx,e){
 const quoteOpsInFlight=new Set(); // 'uid:enquiryId'
 const CUR_SYM={INR:'\u20B9',USD:'$',AED:'AED ',EUR:'\u20AC',GBP:'\u00A3'};
 function parseMoneyMinor(raw){ // exact decimal -> minor units, never float money
-  const t=String(raw||'').trim().replace(/,/g,'');
-  const m=t.match(/^(\d{1,9})(?:\.(\d{1,2}))?$/);if(!m)return null;
-  const minor=Number(m[1])*100+Number((m[2]||'').padEnd(2,'0')||0);
+  // Strict grouping: plain digits, western (100,000) or Indian (1,00,000)
+  // comma grouping only. Malformed groups (15,00 / 1,0,00 / ,1000) rejected.
+  const t=String(raw||'').trim();
+  const m=t.match(/^(0|[1-9]\d{0,8}|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d?(?:,\d{2})*,\d{3})(?:\.(\d{1,2}))?$/);
+  if(!m)return null;
+  const digits=m[1].replace(/,/g,'');
+  if(digits.length>9)return null;
+  const minor=Number(digits)*100+Number((m[2]||'').padEnd(2,'0')||0);
   return minor>0?minor:null;
+}
+function validFutureDate(v,allowToday){ // strict YYYY-MM-DD, real calendar date
+  const m=String(v||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);if(!m)return false;
+  const d=new Date(+m[1],+m[2]-1,+m[3]);
+  if(d.getFullYear()!==+m[1]||d.getMonth()!==+m[2]-1||d.getDate()!==+m[3])return false;
+  const today=new Date();today.setHours(0,0,0,0);
+  return allowToday?d>=today:d>today;
+}
+function validAgreementRow(a,e,qid){ // accept RPC must return persisted agreement
+  const row=Array.isArray(a)?(a.length===1?a[0]:null):a;
+  return !!(row&&typeof row==='object'&&row.id&&row.enquiry_id===e.id
+    &&row.quotation_id===qid&&row.client_id===e.client_id
+    &&row.creator_id===e.creator_id&&row.accepted_by===e.client_id
+    &&row.accepted_at&&row.snapshot&&typeof row.snapshot==='object'
+    &&Number(row.snapshot.total_minor)>0&&row.snapshot.currency)?row:null;
 }
 function fmtMoney(minor,currency){
   const n=Number(minor)||0,whole=Math.floor(n/100),paise=n%100;
@@ -1482,7 +1502,7 @@ function parseQuoteItems(text){ // one per line: Description | 15000
     if(i<0)return {error:'Each line item needs the form: Description | amount'};
     const description=line.slice(0,i).trim(),minor=parseMoneyMinor(line.slice(i+1));
     if(!description||description.length>200)return {error:'Line item descriptions must be 1–200 characters.'};
-    if(!minor)return {error:'Amounts must be positive numbers, e.g. 15000 or 15000.50'};
+    if(!minor)return {error:'Amounts must be positive numbers with valid comma grouping, e.g. 15000, 15,000, 1,00,000 or 15000.50'};
     items.push({description,amount_minor:minor});total+=minor;
   }
   if(!items.length)return {error:'Add at least one line item.'};
@@ -1516,13 +1536,13 @@ function quoteTermsHtml(q){
   return rows.filter(r=>r[1]).map(r=>'<p><b>'+esc(r[0])+':</b><br>'
     +esc(r[1]).replace(/\n/g,'<br>')+'</p>').join('');
 }
-function quoteCardHtml(q,e,ctx,hasAgreement){
+function quoteCardHtml(q,e,ctx,hasAgreement,closed){
   const expired=q.status==='issued'&&new Date(q.expires_at)<=new Date();
   const status=expired?'expired':q.status.replace('_',' ');
   const items=(Array.isArray(q.line_items)?q.line_items:[]).map(it=>
     '<div class="quote-line"><span>'+esc(it.description)+'</span><b>'
     +esc(fmtMoney(it.amount_minor,q.currency))+'</b></div>').join('');
-  const canRespond=ctx.uid===e.client_id&&q.status==='issued'&&!expired&&!hasAgreement;
+  const canRespond=ctx.uid===e.client_id&&q.status==='issued'&&!expired&&!hasAgreement&&!closed;
   return '<div class="quote-card"><div class="quote-head"><b>Quotation v'+esc(q.version)
     +'</b><span class="badge">'+esc(status)+'</span></div>'
     +items
@@ -1565,7 +1585,8 @@ function quotePanelHtml(ctx,e,qdata,closed,showForm){
       +' This is a loading problem, not an empty quotation list.</p>';
   else{
     if(qdata.agreement)h+=agreementHtml(qdata.agreement,e);
-    h+=(qdata.quotes||[]).map(q=>quoteCardHtml(q,e,ctx,!!qdata.agreement)).join('');
+    h+=(qdata.quotes||[]).map(q=>quoteCardHtml(q,e,ctx,!!qdata.agreement,closed)).join('');
+    if(closed)h+='<p class="muted">This discussion is '+esc(threadStatus(e))+'. Quotation actions are closed.</p>';
     if(!qdata.quotes.length&&!qdata.agreement)
       h+='<p class="muted">No quotation yet. '
         +(ctx.uid===e.creator_id?'Issue one below when the scope is clear.'
@@ -1573,6 +1594,7 @@ function quotePanelHtml(ctx,e,qdata,closed,showForm){
     if(ctx.uid===e.creator_id&&!closed&&!qdata.agreement){
       let d={};try{d=JSON.parse(sessionStorage.getItem(quoteDraftKey(ctx.uid,e.id))||'{}')}catch{}
       const in7=new Date(Date.now()+7*864e5).toISOString().slice(0,10);
+      const todayStr=new Date().toLocaleDateString('en-CA');
       h+='<h4>'+(qdata.quotes.length?'Issue revised quotation':'Create quotation')+'</h4>'
        +'<p class="muted">You set the price and terms. Issuing a new version supersedes the previous unaccepted one; issued versions cannot be edited.</p>'
        +'<label>Line items — one per line: Description | amount'
@@ -1583,8 +1605,8 @@ function quotePanelHtml(ctx,e,qdata,closed,showForm){
        +'<label>Deliverables<textarea id="q-deliverables" maxlength="2000" placeholder="1 x 60-second master&#10;2 x 15-second cutdowns">'+esc(d.deliverables||e.deliverables||'')+'</textarea></label>'
        +'<label>Milestone plan<textarea id="q-milestones" maxlength="2000" placeholder="First cut, then final delivery">'+esc(d.milestones||'')+'</textarea></label>'
        +'<label>Included revision rounds<input id="q-revisions" type="number" min="0" max="20" value="'+esc(d.revisions||'2')+'"></label>'
-       +'<label>Delivery deadline<input id="q-deadline" type="date" value="'+esc(d.deadline||e.deadline||'')+'"></label>'
-       +'<label>Quotation valid until<input id="q-expiry" type="date" value="'+esc(d.expiry||in7)+'"></label>'
+       +'<label>Delivery deadline<input id="q-deadline" type="date" min="'+todayStr+'" value="'+esc(d.deadline||e.deadline||'')+'"></label>'
+       +'<label>Quotation valid until<input id="q-expiry" type="date" min="'+todayStr+'" value="'+esc(d.expiry||in7)+'"></label>'
        +'<label>Inclusions<textarea id="q-inclusions" maxlength="2000">'+esc(d.inclusions||'')+'</textarea></label>'
        +'<label>Exclusions<textarea id="q-exclusions" maxlength="2000">'+esc(d.exclusions||'')+'</textarea></label>'
        +'<label>Usage rights<textarea id="q-rights" maxlength="2000" placeholder="e.g. Organic social + website, 1 year">'+esc(d.rights||'')+'</textarea></label>'
@@ -1617,14 +1639,18 @@ function bindQuotePanel(box,ctx,e){
     const ictx=captureAuthContext(false),st=$('q-status');
     if(!ictx||ictx.uid!==ctx.uid||ictx.uid!==e.creator_id||openThreadId!==e.id){
       if(st)st.textContent='Account changed — quotation not issued.';return;}
+    if(threadStatus(e)!=='discussing'){
+      if(st)st.textContent='This discussion is '+threadStatus(e)+' — quotation not issued.';return;}
     const opKey=ictx.uid+':'+e.id;if(quoteOpsInFlight.has(opKey))return;
     const f=readForm(),r=parseQuoteItems(f.items);
     if(r.error){st.textContent=r.error;return;}
     const revisions=Number(f.revisions);
     if(!Number.isInteger(revisions)||revisions<0||revisions>20){
       st.textContent='Revision rounds must be a whole number from 0 to 20.';return;}
-    if(!f.expiry||new Date(f.expiry+'T23:59:59')<=new Date()){
-      st.textContent='Quotation valid-until date must be in the future.';return;}
+    if(f.deadline&&!validFutureDate(f.deadline,true)){
+      st.textContent='Delivery deadline must be a valid date that is not in the past.';return;}
+    if(!validFutureDate(f.expiry,true)||new Date(f.expiry+'T23:59:59')<=new Date()){
+      st.textContent='Quotation valid-until date must be a valid date in the future.';return;}
     quoteOpsInFlight.add(opKey);issue.disabled=true;st.textContent='Issuing…';
     try{
       const {data:rows,error}=await sb.from('quotations').insert({
@@ -1649,6 +1675,8 @@ function bindQuotePanel(box,ctx,e){
   const respond=async(qid,next)=>{
     const rctx=captureAuthContext(false);
     if(!rctx||rctx.uid!==ctx.uid||rctx.uid!==e.client_id||openThreadId!==e.id)return;
+    if(threadStatus(e)!=='discussing'){
+      alert('This discussion is '+threadStatus(e)+' — quotation actions are closed.');return;}
     const opKey=rctx.uid+':'+e.id;if(quoteOpsInFlight.has(opKey))return;
     if(next==='accepted'&&!confirm('Accept this quotation? The agreed terms will be locked as your agreement. No payment is collected in Phase 3.'))return;
     quoteOpsInFlight.add(opKey);
@@ -1656,14 +1684,22 @@ function bindQuotePanel(box,ctx,e){
       let error=null;
       if(next==='accepted'){
         const r=await sb.rpc('accept_quotation',{p_quotation_id:qid});error=r.error;
-        if(!error&&!r.data)error=new Error('Agreement could not be confirmed.');
+        const agreed=!error?validAgreementRow(r.data,e,qid):null;
+        if(!error&&!agreed)
+          error=new Error('Agreement could not be confirmed — no valid agreement was returned. Please refresh before trying again.');
+        if(!error){ // confirm it is actually persisted, not just returned
+          const chk=await sb.from('agreements').select('*')
+            .eq('enquiry_id',e.id).maybeSingle();
+          if(chk.error||!validAgreementRow(chk.data,e,qid)||chk.data.id!==agreed.id)
+            error=new Error('Agreement could not be confirmed as saved. Please refresh to check its status.');
+        }
       }else{
         const noteEl=$('q-note-'+qid);
         const r=await sb.from('quotations')
           .update({status:next,client_note:noteEl?noteEl.value.trim()||null:null})
           .eq('id',qid).eq('enquiry_id',e.id).eq('status','issued').select('id,status');
         error=r.error;
-        if(!error&&(!r.data||!r.data.length))
+        if(!error&&(!r.data||r.data.length!==1||r.data[0].id!==qid||r.data[0].status!==next))
           error=new Error('This quotation is no longer current. Please refresh.');
       }
       if(!isCurrentAuthContext(rctx)||openThreadId!==e.id)return;
