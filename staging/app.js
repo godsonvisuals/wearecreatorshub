@@ -155,8 +155,13 @@ function resetSeo(){const url=location.origin+location.pathname;
   image:url+'logo.png',jsonld:{'@context':'https://schema.org','@type':'WebSite',
   name:'We Are Creators Hub',url}});}
 
-let enquiryInFlight=false;
-let messageInFlight=false,openThreadId=null,threadMessages=[],threadEnquiry=null;
+const enquiryOpsInFlight=new Set(); // 'uid:creatorId' — per-account duplicate guard
+const messageOpsInFlight=new Set(); // 'uid:enquiryId'
+let openThreadId=null,threadMessages=[],threadEnquiry=null;
+let threadHasOlder=false,threadLoadingOlder=false;
+let unreadCounts=new Map(); // enquiryId -> unread count for the CURRENT account only
+let pendingMessage=null; // {key,uid,enquiryId,clientMsgId,path,uploaded} — genuine idempotent retry
+const THREAD_PAGE=50;
 let publishInFlight=false;
 let isRecoverySession=false; // true only from a recovery link / PASSWORD_RECOVERY event
 let refreshAuthPromise=null,refreshAuthQueued=false;
@@ -190,8 +195,16 @@ function isCurrentAuthContext(ctx){
   return !!ctx&&!!state.user&&state.user.id===ctx.uid&&authGeneration===ctx.gen
     &&!!state.profile&&state.profile.role===ctx.role;
 }
-function clearPrivateClientDom(){ // dashboard + shortlist never survive logout/switch
-  openThreadId=null;threadMessages=[];threadEnquiry=null;for(const id of ['dashboardBox','savedBox','threadBox']){const el=$(id);if(el)el.innerHTML='';}
+function clearPrivateClientDom(){ // ALL private content dies on logout/account switch:
+  // dashboard, shortlist, enquiry list, open thread and the discuss/brief form.
+  openThreadId=null;threadMessages=[];threadEnquiry=null;
+  threadHasOlder=false;threadLoadingOlder=false;
+  unreadCounts=new Map();sentEnquiryKeys.clear();
+  if(pendingMessage&&pendingMessage.uploaded&&pendingMessage.path)
+    queueOrphanUpload(pendingMessage.uid,pendingMessage.path);
+  pendingMessage=null;
+  for(const id of ['dashboardBox','savedBox','threadBox','enquiryList','view-discuss']){
+    const el=$(id);if(el)el.innerHTML='';}
   state.saved=new Map();state.savedFor=null;state.savedError='';
 }
 function invalidateAuthContext(){authGeneration++;clearPrivateClientDom();}
@@ -319,8 +332,9 @@ function renderAuth(){
   for(const id of ['dashboardBtn','savedBtn','mobileDashboardBtn']){const el=$(id);if(el)el.hidden=!isClient();}
   const eb=$('earningsBtn');if(eb)eb.hidden=isClient(); // earnings are a creator view
   const mp=$('mobilePublishBtn');if(mp)mp.hidden=isClient();
-  if(isClient()&&state.savedFor!==state.user.id){clearPrivateClientDom();loadSaved();} // own shortlist only
-  if(!isClient())clearPrivateClientDom(); // never leak across accounts
+  if(isClient()&&state.savedFor!==state.user.id){
+    state.saved=new Map();state.savedFor=null;state.savedError='';loadSaved();} // own shortlist only
+  if(state.user&&state.profile)cleanupQueuedOrphans(captureAuthContext(false));
   const sv=$('view-settings');if(sv&&!sv.hidden)fillSettings();
 }
 async function signIn(){
@@ -394,7 +408,7 @@ function clearDrafts(){ // private drafts never survive logout; public works/cre
   const enq=$('enquiryList');if(enq)enq.innerHTML='';
   clearPrivateClientDom(); // dashboard/shortlist DOM cleared on logout
   sentEnquiryKeys.clear(); // repeat-enquiry timestamps never survive logout
-  enquiryInFlight=false;publishInFlight=false;isRecoverySession=false;
+  publishInFlight=false;isRecoverySession=false;
   renderFeed();
 }
 function clearLocalAuth(){invalidateAuthContext();lastAuthUid='';lastAuthRole='';setPendingDiscuss(null);state.user=null;state.profile=null;state.profileError='';clearDrafts();try{localStorage.removeItem('wach_intended_role');Object.keys(localStorage).filter(k=>/^sb-xeipjbfdqdfwfnjoueur-auth-token/.test(k)).forEach(k=>localStorage.removeItem(k))}catch{}renderAuth()}
@@ -1122,6 +1136,9 @@ async function loadDashboard(){
     $('dashRetry').onclick=loadDashboard;return;
   }
   if(!enquiries||!isCurrentAuthContext(ctx))return; // stale response discarded
+  const counts=await fetchUnreadCounts(ctx);
+  if(!isCurrentAuthContext(ctx))return;
+  if(counts)unreadCounts=counts;
   if($('view-dashboard').hidden)return;
   const awaiting=enquiries.filter(e=>!e.reply&&!e.quotation).length;
   const quoted=enquiries.filter(e=>e.quotation).length;
@@ -1142,6 +1159,7 @@ async function loadDashboard(){
     +'<button class="btn ghost" data-nav="settings">Settings</button></p>'
     +'<h3>Project discussions</h3>'
     +(enquiries.length?enquiries.map(e=>'<div class="msg"><b>'+esc(e.need)+'</b> '
+       +'<span class="badge" data-unread-for="'+esc(e.id)+'" '+(unreadCounts.get(e.id)?'':'hidden')+'>'+(unreadCounts.get(e.id)||0)+' unread</span> '
        +'<span class="muted">with '+esc(e.creator_name)+' · '+esc(e.budget)+' · '+esc(e.timeline)+'</span>'
        +'<p class="muted">Next action: '+esc(enquiryNextAction(e))+'</p>'
        +(e.quotation?'<p>Quotation: '+esc(e.quotation)+'</p>':e.reply?'<p>Reply: '+esc(e.reply)+'</p>':'')
@@ -1185,24 +1203,36 @@ function openDiscuss(creatorId,creatorName){
   $('dqDraftBtn').onclick=()=>{try{sessionStorage.setItem(draftKey,JSON.stringify(readBrief()));
     $('dq-status').textContent='Draft brief saved on this device ✓';}catch{$('dq-status').textContent='Draft could not be saved on this device.'}};
   $('dqBtn').onclick=async()=>{
-    if(enquiryInFlight)return;
     if(!isClient()){$('dq-status').textContent='Only client accounts can send enquiries.';return}
     const ctx=captureAuthContext(true);if(!ctx)return;
+    const opKey=ctx.uid+':'+creatorId;
+    if(enquiryOpsInFlight.has(opKey))return;
     const b=readBrief();
     if(!b.need){$('dq-status').textContent='Tell us your project title.';return}
     if(b.ref&&!/^https:\/\/[^\s]+$/i.test(b.ref)){$('dq-status').textContent='Reference link must start with https://';return}
-    const key=JSON.stringify([ctx.uid,creatorId,b.need,b.budget,b.timeline,b.message]);
+    const key=JSON.stringify([ctx.uid,creatorId,b.need,b.type,b.objective,b.deliverables,b.budget,b.timeline,b.deadline,b.ref,b.message]);
     const lastSentAt=sentEnquiryKeys.get(key);
     if(lastSentAt!==undefined&&Date.now()-lastSentAt<ENQUIRY_DUPLICATE_WINDOW_MS){$('dq-status').textContent='You just sent this exact enquiry. Please wait a few seconds before sending it again.';return}
-    enquiryInFlight=true;$('dqBtn').disabled=true;$('dq-status').textContent='Sending…';
+    enquiryOpsInFlight.add(opKey);$('dqBtn').disabled=true;$('dq-status').textContent='Sending…';
     try{
-      const base={client_id:ctx.uid,creator_id:creatorId,client_name:state.profile.name,
+      const base={client_id:ctx.uid,creator_id:creatorId,client_name:ctx.name,
         creator_name:creatorName,need:b.need,budget:b.budget,timeline:b.timeline,message:b.message};
-      let r=await sb.from('enquiries').insert({...base,project_type:b.type||null,
-        objective:b.objective||null,deliverables:b.deliverables||null,
-        deadline:b.deadline||null,reference_url:b.ref||null}).select('id');
-      if(r.error&&/project_type|objective|deliverables|deadline|reference_url|column|schema cache/i.test(r.error.message||''))
-        r=await sb.from('enquiries').insert(base).select('id'); // pre-3C DB: brief core still sends
+      const extended={project_type:b.type||null,objective:b.objective||null,
+        deliverables:b.deliverables||null,deadline:b.deadline||null,reference_url:b.ref||null};
+      const hasExtended=Object.values(extended).some(v=>v!==null);
+      let r=await sb.from('enquiries').insert({...base,...extended}).select('id');
+      if(r.error&&/project_type|objective|deliverables|deadline|reference_url|column|schema cache/i.test(r.error.message||'')){
+        // Brief integrity: NEVER silently discard extended brief fields.
+        // Only a core-only brief may fall back on a pre-3C database; with
+        // extended fields the send fails openly and the draft is kept.
+        if(hasExtended){
+          if(!isCurrentAuthContext(ctx))return;
+          $('dqBtn').disabled=false;
+          $('dq-status').textContent='Enquiry not sent: the extended brief (type/objective/deliverables/deadline/reference) cannot be stored yet, so nothing was sent rather than lose those details. Your brief is kept — save the draft and try again later.';
+          return;
+        }
+        r=await sb.from('enquiries').insert(base).select('id');
+      }
       if(!isCurrentAuthContext(ctx))return;
       if(r.error){$('dqBtn').disabled=false;$('dq-status').textContent='Enquiry failed: '+r.error.message;return}
       if(!r.data||!r.data.length){$('dqBtn').disabled=false;$('dq-status').textContent='Enquiry failed: no enquiry row was created. Please try again.';return}
@@ -1212,7 +1242,7 @@ function openDiscuss(creatorId,creatorName){
         +'<button class="btn primary" data-nav="enquiries">Open Project Enquiries</button>';
       bindNav($('view-discuss'));
     }catch(e){const btn=$('dqBtn'),st=$('dq-status');if(btn)btn.disabled=false;if(st)st.textContent='Enquiry failed: '+errText(e);}
-    finally{enquiryInFlight=false;}
+    finally{enquiryOpsInFlight.delete(opKey);}
   };
 }
 /* ===== Phase 3C: private project discussion thread =====
@@ -1223,6 +1253,16 @@ function openDiscuss(creatorId,creatorName){
 const ATTACH_MAX_BYTES=10*1024*1024;
 const ATTACH_EXTS=['pdf','png','jpg','jpeg','webp','gif','mp4','mov','mp3','wav','txt','md','doc','docx','xls','xlsx','ppt','pptx','zip'];
 const ATTACH_MIME=/^(image\/(png|jpeg|webp|gif)|video\/(mp4|quicktime)|audio\/(mpeg|wav|x-wav)|application\/(pdf|zip|msword|vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet|presentationml\.presentation)|vnd\.ms-(excel|powerpoint))|text\/(plain|markdown))$/;
+const ATTACH_MIME_BY_EXT={pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',
+ webp:'image/webp',gif:'image/gif',mp4:'video/mp4',mov:'video/quicktime',mp3:'audio/mpeg',
+ wav:'audio/wav',txt:'text/plain',md:'text/markdown',doc:'application/msword',
+ docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+ xls:'application/vnd.ms-excel',
+ xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+ ppt:'application/vnd.ms-powerpoint',
+ pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+ zip:'application/zip'};
+const attachmentMime=file=>file?(ATTACH_MIME_BY_EXT[String(file.name||'').split('.').pop().toLowerCase()]||file.type||null):null;
 function attachmentProblem(file){
   if(!file)return '';
   const ext=String(file.name||'').split('.').pop().toLowerCase();
@@ -1231,25 +1271,46 @@ function attachmentProblem(file){
   if(file.type&&!ATTACH_MIME.test(file.type))return 'That file type is not allowed.';
   return '';
 }
+async function fetchUnreadCounts(ctx){ // exact counts; null = messaging not set up yet
+  try{
+    const r=await sb.rpc('my_unread_counts');
+    if(!r.error&&Array.isArray(r.data)){
+      const m=new Map();r.data.forEach(x=>m.set(x.enquiry_id,Number(x.unread)||0));return m;}
+  }catch{}
+  const m=new Map();let from=0; // fallback: page unread rows (never a silent 1000 cap)
+  for(let page=0;page<20;page++){
+    const r=await sb.from('project_messages').select('enquiry_id')
+      .is('read_at',null).neq('sender_id',ctx.uid).range(from,from+999);
+    if(r.error)return null;
+    (r.data||[]).forEach(x=>m.set(x.enquiry_id,(m.get(x.enquiry_id)||0)+1));
+    if(!r.data||r.data.length<1000)break;
+    from+=1000;
+  }
+  return m;
+}
+function syncUnreadBadge(enquiryId){ // badge in the enquiry list follows unreadCounts
+  const n=unreadCounts.get(enquiryId)||0;
+  document.querySelectorAll('[data-unread-for="'+enquiryId+'"]').forEach(el=>{
+    el.textContent=n+' unread';el.hidden=!n;});
+}
 const fmtTime=x=>{try{return new Date(x).toLocaleString([],{dateStyle:'medium',timeStyle:'short'})}catch{return ''}};
 const threadStatus=e=>e.discussion_status||'discussing';
 async function loadEnquiries(){
   const box=$('enquiryList');
   const ctx=captureAuthContext(false);
   if(!ctx){box.innerHTML='<p class="muted">Sign in to see your enquiries.</p>';return}
-  let data,unread={};
+  let data;
   try{
     const r=await sb.from('enquiries').select('*').order('created_at',{ascending:false});
     if(!isCurrentAuthContext(ctx))return;
     if(r.error)throw r.error;
     data=r.data||[];
-    const m=await sb.from('project_messages').select('enquiry_id')
-      .is('read_at',null).neq('sender_id',ctx.uid);
+    const counts=await fetchUnreadCounts(ctx);
     if(!isCurrentAuthContext(ctx))return;
-    if(!m.error)(m.data||[]).forEach(x=>{unread[x.enquiry_id]=(unread[x.enquiry_id]||0)+1});
+    if(counts)unreadCounts=counts; // pre-migration: keep prior badges, thread shows setup note
   }catch(e){if(isCurrentAuthContext(ctx))box.innerHTML='<p class="muted">Could not load enquiries: '+esc(errText(e))+'</p>';return}
   box.innerHTML=(data.length?data.map(e=>`<div class="msg"><b>${esc(e.client_name)} → ${esc(e.creator_name)}</b>
-    ${unread[e.id]?' <span class="badge">'+unread[e.id]+' unread</span>':''}
+    <span class="badge" data-unread-for="${esc(e.id)}" ${unreadCounts.get(e.id)?'':'hidden'}>${unreadCounts.get(e.id)||0} unread</span>
     <p>${esc(e.need)}${e.project_type?' · '+esc(e.project_type):''} · ${esc(e.budget)} · ${esc(e.timeline)}${e.deadline?' · by '+esc(e.deadline):''}</p>
     <p class="muted">Status: ${esc(threadStatus(e))}</p>
     <button class="btn primary" data-thread="${esc(e.id)}">Open Discussion</button>
@@ -1260,6 +1321,7 @@ async function loadEnquiries(){
   box.querySelectorAll('[data-reply]').forEach(el=>el.onclick=async()=>{
     const reply=prompt('Reply');if(reply===null)return;
     const quotation=prompt('Quotation (optional)','')||'';
+    if(!isCurrentAuthContext(ctx)){alert('Account changed — reply not sent.');return}
     try{
       const {data:rows,error}=await sb.from('enquiries').update({reply,quotation})
         .eq('id',el.dataset.reply).eq('creator_id',ctx.uid).select('id,reply,quotation');
@@ -1271,23 +1333,126 @@ async function loadEnquiries(){
   });
   if(openThreadId){const e=data.find(x=>x.id===openThreadId);if(e)openThread(e);}
 }
+function bubbleHtml(m,e,ctx){
+  return '<div class="bubble'+(m.sender_id===ctx.uid?' mine':'')+'">'
+    +'<p class="muted">'+esc(m.sender_id===e.client_id?e.client_name:e.creator_name)+' · '+esc(fmtTime(m.created_at))+'</p>'
+    +(m.body?'<p>'+esc(m.body).replace(/\n/g,'<br>')+'</p>':'')
+    +(m.attachment_path?'<button class="btn ghost" data-attach="'+esc(m.attachment_path)+'">⬇ '+esc(m.attachment_name||'Attachment')+'</button>':'')
+    +'</div>';
+}
+async function fetchMessagePage(ctx,e,offset){ // latest-first paging: page 0 = newest
+  const r=await sb.from('project_messages').select('*')
+    .eq('enquiry_id',e.id)
+    .order('created_at',{ascending:false}).order('id',{ascending:false})
+    .range(offset,offset+THREAD_PAGE); // one extra row probes "has older"
+  if(!isCurrentAuthContext(ctx)||openThreadId!==e.id)return null; // stale: discard
+  if(r.error){
+    if(/project_messages|relation|schema cache/i.test(r.error.message||''))
+      return {setupNeeded:true,rows:[],hasOlder:false};
+    throw r.error;
+  }
+  const rows=r.data||[];
+  return {setupNeeded:false,hasOlder:rows.length>THREAD_PAGE,
+    rows:rows.slice(0,THREAD_PAGE).reverse()}; // display oldest -> newest
+}
+async function markLoadedRead(ctx,e,msgs){
+  // Only messages actually loaded AND displayed are marked read — never
+  // unloaded history. Badge moves only by rows the DB confirms updated.
+  const ids=msgs.filter(m=>m.sender_id!==ctx.uid&&!m.read_at).map(m=>m.id);
+  if(!ids.length)return;
+  let rows=null,error=null;
+  try{
+    const r=await sb.from('project_messages')
+      .update({read_at:new Date().toISOString()})
+      .eq('enquiry_id',e.id).neq('sender_id',ctx.uid).is('read_at',null)
+      .in('id',ids).select('id,read_at');
+    rows=r.data;error=r.error;
+  }catch(err){error=err;}
+  if(!isCurrentAuthContext(ctx))return; // badge/DOM now belong to another account
+  const confirmed=(!error&&rows)?rows:[];
+  if(confirmed.length){
+    const done=new Set(confirmed.map(x=>x.id));
+    threadMessages.forEach(m=>{if(done.has(m.id))m.read_at=confirmed.find(x=>x.id===m.id).read_at;});
+    unreadCounts.set(e.id,Math.max(0,(unreadCounts.get(e.id)||0)-confirmed.length));
+    syncUnreadBadge(e.id);
+  }
+  if(error||confirmed.length<ids.length){
+    const note=$('tm-read-note');
+    if(note&&openThreadId===e.id)
+      note.textContent='Unread status could not be fully updated — the unread badge may stay until you reopen this discussion.';
+  }
+}
+function queueOrphanUpload(uid,path){ // cleanup deferred until that account returns
+  try{
+    const q=JSON.parse(localStorage.getItem('wach_orphan_uploads')||'[]');
+    if(!q.some(x=>x.uid===uid&&x.path===path))q.push({uid,path});
+    localStorage.setItem('wach_orphan_uploads',JSON.stringify(q.slice(-20)));
+  }catch{}
+}
+async function removeOrphanUpload(ctx,path){
+  // Never delete an attachment a stored message references.
+  const ref=await sb.from('project_messages').select('id').eq('attachment_path',path).limit(1);
+  if(ref.error)return false;
+  if(ref.data&&ref.data.length)return true; // referenced: not an orphan
+  if(!isCurrentAuthContext(ctx))return false;
+  const rm=await sb.storage.from('project-attachments').remove([path]);
+  return !rm.error;
+}
+let orphanCleanupRunning=false;const orphanCleanupTried=new Set();
+async function cleanupQueuedOrphans(ctx){
+  if(orphanCleanupRunning||!ctx||orphanCleanupTried.has(ctx.uid))return;
+  orphanCleanupTried.add(ctx.uid);
+  let q=[];try{q=JSON.parse(localStorage.getItem('wach_orphan_uploads')||'[]')}catch{}
+  const mine=q.filter(x=>x.uid===ctx.uid);
+  if(!mine.length)return;
+  orphanCleanupRunning=true;
+  try{
+    const keep=[];
+    for(const item of q){
+      if(item.uid!==ctx.uid){keep.push(item);continue;}
+      if(!isCurrentAuthContext(ctx)){keep.push(item);continue;}
+      let done=false;
+      try{done=await removeOrphanUpload(ctx,item.path);}catch{done=false;}
+      if(!done)keep.push(item);
+    }
+    try{localStorage.setItem('wach_orphan_uploads',JSON.stringify(keep))}catch{}
+  }finally{orphanCleanupRunning=false;}
+}
+function bindAttachButtons(root,ctx,e){
+  root.querySelectorAll('[data-attach]').forEach(el=>el.onclick=async()=>{
+    const clickCtx=captureAuthContext(false);
+    const path=el.dataset.attach;
+    // Validate account/session AND that the path belongs to this thread,
+    // before requesting and again before opening the signed URL.
+    if(!clickCtx||clickCtx.uid!==ctx.uid||!isCurrentAuthContext(clickCtx)
+       ||openThreadId!==e.id||!path.startsWith(e.id+'/')){
+      alert('Account changed — attachment not opened.');return;}
+    el.disabled=true;
+    try{
+      const {data,error}=await sb.storage.from('project-attachments')
+        .createSignedUrl(path,3600);
+      if(!isCurrentAuthContext(clickCtx)||openThreadId!==e.id){
+        alert('Account changed — attachment not opened.');return;}
+      if(error||!data||!data.signedUrl){alert('Attachment could not be opened: '+errText(error));return}
+      window.open(data.signedUrl,'_blank','noopener');
+    }catch(err){
+      if(isCurrentAuthContext(clickCtx))alert('Attachment could not be opened: '+errText(err));
+    }finally{if(document.contains(el))el.disabled=false;}
+  });
+}
 async function openThread(e){
   const ctx=captureAuthContext(false);if(!ctx)return;
-  openThreadId=e.id;threadEnquiry=e;
+  if(ctx.uid!==e.client_id&&ctx.uid!==e.creator_id)return; // participants only
+  openThreadId=e.id;threadEnquiry=e;threadMessages=[];threadHasOlder=false;
   const box=$('threadBox');if(!box)return;
   box.innerHTML='<p class="muted">Loading discussion…</p>';
-  let msgs=[],setupNeeded=false;
-  try{
-    const r=await sb.from('project_messages').select('*')
-      .eq('enquiry_id',e.id).order('created_at',{ascending:true}).limit(200);
-    if(!isCurrentAuthContext(ctx)||openThreadId!==e.id)return;
-    if(r.error){if(/project_messages|relation|schema cache/i.test(r.error.message||''))setupNeeded=true;else throw r.error;}
-    else msgs=r.data||[];
-  }catch(err){if(isCurrentAuthContext(ctx))box.innerHTML='<p class="muted">Could not load messages: '+esc(errText(err))+' This is a loading problem, not an empty discussion.</p>';return}
-  threadMessages=msgs;
-  if(msgs.some(m=>m.sender_id!==ctx.uid&&!m.read_at))
-    sb.from('project_messages').update({read_at:new Date().toISOString()})
-      .eq('enquiry_id',e.id).neq('sender_id',ctx.uid).is('read_at',null).then(()=>{});
+  let page;
+  try{page=await fetchMessagePage(ctx,e,0);}
+  catch(err){if(isCurrentAuthContext(ctx)&&openThreadId===e.id)
+    box.innerHTML='<p class="muted">Could not load messages: '+esc(errText(err))+' This is a loading problem, not an empty discussion.</p>';return}
+  if(!page)return; // stale response discarded
+  const setupNeeded=page.setupNeeded,msgs=page.rows;
+  threadMessages=msgs;threadHasOlder=page.hasOlder;
   const other=ctx.uid===e.client_id?e.creator_name:e.client_name;
   const closed=threadStatus(e)!=='discussing';
   const brief=[e.objective?'<p><b>Objective:</b> '+esc(e.objective)+'</p>':'',
@@ -1299,15 +1464,12 @@ async function openThread(e){
   box.innerHTML='<div class="msg thread"><h3>'+esc(e.need)+'</h3>'
     +'<p class="muted">Private discussion with '+esc(other)+' · '+esc(e.budget)+' · '+esc(e.timeline)
     +(e.deadline?' · deadline '+esc(e.deadline):'')+' · Status: '+esc(threadStatus(e))+'</p>'+brief
-    +'<div class="thread-msgs">'
+    +(threadHasOlder?'<button class="btn ghost" id="tmOlder">Load older messages</button>':'')
+    +'<div class="thread-msgs" id="tmMsgs">'
     +(setupNeeded?'<p class="muted">Messaging is being set up. The brief above is saved; please check back shortly.</p>'
-      :msgs.length?msgs.map(m=>'<div class="bubble'+(m.sender_id===ctx.uid?' mine':'')+'">'
-        +'<p class="muted">'+esc(m.sender_id===e.client_id?e.client_name:e.creator_name)+' · '+esc(fmtTime(m.created_at))+'</p>'
-        +(m.body?'<p>'+esc(m.body).replace(/\n/g,'<br>')+'</p>':'')
-        +(m.attachment_path?'<button class="btn ghost" data-attach="'+esc(m.attachment_path)+'">⬇ '+esc(m.attachment_name||'Attachment')+'</button>':'')
-        +'</div>').join('')
+      :msgs.length?msgs.map(m=>bubbleHtml(m,e,ctx)).join('')
       :'<p class="muted">No messages yet. Start the discussion below.</p>')
-    +'</div>'
+    +'</div><p class="muted" id="tm-read-note" role="status"></p>'
     +(closed?'<p class="muted">This discussion is '+esc(threadStatus(e))+'. Messages are read-only.</p>'
       :setupNeeded?''
       :'<label>Message<textarea id="tm-body" maxlength="4000" placeholder="Type a project message…"></textarea></label>'
@@ -1318,16 +1480,43 @@ async function openThread(e){
        +'<p id="tm-status" role="status"></p>')
     +'</div>';
   box.scrollIntoView({behavior:'smooth',block:'start'});
-  box.querySelectorAll('[data-attach]').forEach(el=>el.onclick=async()=>{
-    const {data,error}=await sb.storage.from('project-attachments')
-      .createSignedUrl(el.dataset.attach,3600);
-    if(error||!data){alert('Attachment could not be opened: '+errText(error));return}
-    window.open(data.signedUrl,'_blank','noopener');
-  });
+  bindAttachButtons(box,ctx,e);
+  if(!setupNeeded)markLoadedRead(ctx,e,msgs);
+  const older=$('tmOlder');
+  if(older)older.onclick=async()=>{
+    if(threadLoadingOlder)return;
+    if(!isCurrentAuthContext(ctx)||openThreadId!==e.id)return;
+    threadLoadingOlder=true;older.disabled=true;older.textContent='Loading older…';
+    try{
+      const page2=await fetchMessagePage(ctx,e,threadMessages.length);
+      if(!page2)return;
+      const known=new Set(threadMessages.map(m=>m.id));
+      const fresh=page2.rows.filter(m=>!known.has(m.id));
+      threadMessages=fresh.concat(threadMessages)
+        .sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at))
+          ||String(a.id).localeCompare(String(b.id)));
+      threadHasOlder=page2.hasOlder;
+      const wrap=$('tmMsgs');
+      if(wrap&&fresh.length){ // prepend only: composer text/file selection untouched
+        wrap.insertAdjacentHTML('afterbegin',fresh.map(m=>bubbleHtml(m,e,ctx)).join(''));
+        bindAttachButtons(wrap,ctx,e);
+      }
+      if(threadHasOlder){older.disabled=false;older.textContent='Load older messages';}
+      else older.remove();
+      markLoadedRead(ctx,e,fresh); // only the newly displayed messages
+    }catch(err){
+      if(isCurrentAuthContext(ctx)&&openThreadId===e.id){
+        older.disabled=false;older.textContent='Load older messages';
+        const note=$('tm-read-note');
+        if(note)note.textContent='Older messages could not be loaded: '+errText(err);
+      }
+    }finally{threadLoadingOlder=false;}
+  };
   const statusBtn=$('tmDecline')||$('tmWithdraw');
   if(statusBtn)statusBtn.onclick=async()=>{
     const next=ctx.uid===e.creator_id?'declined':'withdrawn';
     if(!confirm('Mark this discussion as '+next+'?'))return;
+    if(!isCurrentAuthContext(ctx)||openThreadId!==e.id){alert('Account changed — status not updated.');return}
     const {data:rows,error}=await sb.from('enquiries')
       .update({discussion_status:next}).eq('id',e.id).select('id,discussion_status');
     if(!isCurrentAuthContext(ctx))return;
@@ -1336,36 +1525,82 @@ async function openThread(e){
   };
   const send=$('tmSend');if(!send)return;
   send.onclick=async()=>{
-    if(messageInFlight)return;
-    const body=$('tm-body').value.trim(),file=$('tm-file').files[0]||null,st=$('tm-status');
+    const sendCtx=captureAuthContext(false);
+    if(!sendCtx||sendCtx.uid!==ctx.uid||openThreadId!==e.id)return;
+    const opKey=sendCtx.uid+':'+e.id;
+    if(messageOpsInFlight.has(opKey))return;
+    const bodyEl=$('tm-body'),fileEl=$('tm-file'),st=$('tm-status');
+    const body=bodyEl.value.trim(),file=fileEl.files[0]||null;
     if(!body&&!file){st.textContent='Type a message or attach a file.';return}
     const prob=attachmentProblem(file);if(prob){st.textContent=prob;return}
-    messageInFlight=true;send.disabled=true;st.textContent='Sending…';
-    const clientMsgId=(crypto.randomUUID?crypto.randomUUID():'m'+Date.now()+'-'+Math.random().toString(16).slice(2));
+    // Genuine idempotency: a retry of the SAME message reuses its
+    // client_msg_id (and uploaded path), so an ambiguous network failure
+    // can never create a duplicate. Composer clears only after a stored
+    // row is confirmed; text + file selection survive every failure.
+    const fileSig=file?[file.name,file.size,file.lastModified||0,file.type||''].join(':'):'';
+    const key=JSON.stringify([sendCtx.uid,e.id,body,fileSig]);
+    if(!pendingMessage||pendingMessage.key!==key){
+      const old=pendingMessage;
+      pendingMessage={key,uid:sendCtx.uid,enquiryId:e.id,
+        clientMsgId:(crypto.randomUUID?crypto.randomUUID():'m'+Date.now()+'-'+Math.random().toString(16).slice(2)),
+        path:null,uploaded:false};
+      if(old&&old.uploaded&&old.path&&old.uid===sendCtx.uid)
+        removeOrphanUpload(sendCtx,old.path).then(done=>{if(!done)queueOrphanUpload(old.uid,old.path);});
+    }
+    const pending=pendingMessage;
+    if(file&&!pending.path)
+      pending.path=e.id+'/'+sendCtx.uid+'/'+pending.clientMsgId+'.'+file.name.split('.').pop().toLowerCase();
+    messageOpsInFlight.add(opKey);send.disabled=true;st.textContent='Sending…';
+    const resolveStored=async()=>{ // row for this client_msg_id, null, or 'unknown'
+      try{
+        const r=await sb.from('project_messages').select('*')
+          .eq('sender_id',sendCtx.uid).eq('client_msg_id',pending.clientMsgId).maybeSingle();
+        if(r.error)return 'unknown';
+        return r.data||null;
+      }catch{return 'unknown';}
+    };
     try{
-      let path=null;
-      if(file){
-        const ext=file.name.split('.').pop().toLowerCase();
-        path=e.id+'/'+ctx.uid+'/'+clientMsgId+'.'+ext;
+      if(file&&!pending.uploaded){
+        if(!isCurrentAuthContext(sendCtx))return;
         const up=await sb.storage.from('project-attachments')
-          .upload(path,file,{contentType:file.type||undefined,upsert:false});
-        if(up.error)throw up.error;
+          .upload(pending.path,file,{contentType:attachmentMime(file)||undefined,upsert:false});
+        if(up.error&&!/already exists|duplicate/i.test(up.error.message||''))throw up.error;
+        pending.uploaded=true; // exists from this attempt or an ambiguous earlier one
+        if(!isCurrentAuthContext(sendCtx)||openThreadId!==e.id){
+          queueOrphanUpload(sendCtx.uid,pending.path);return; // never insert as another account
+        }
       }
-      const ins=await sb.from('project_messages').insert({enquiry_id:e.id,sender_id:ctx.uid,
-        body:body||null,attachment_path:path,attachment_name:file?file.name:null,
-        attachment_type:file?(file.type||null):null,attachment_size:file?file.size:null,
-        client_msg_id:clientMsgId}).select('id');
-      if(ins.error){
-        if(path)sb.storage.from('project-attachments').remove([path]).then(()=>{});
-        // idempotent retry: same client_msg_id already stored = success
-        if(!/duplicate|unique/i.test(ins.error.message||''))throw ins.error;
+      if(!isCurrentAuthContext(sendCtx)||openThreadId!==e.id)return;
+      const ins=await sb.from('project_messages').insert({enquiry_id:e.id,sender_id:sendCtx.uid,
+        body:body||null,attachment_path:pending.path,
+        attachment_name:file?file.name:null,
+        attachment_type:attachmentMime(file),attachment_size:file?file.size:null,
+        client_msg_id:pending.clientMsgId}).select('*');
+      let stored=null;
+      if(!ins.error&&ins.data&&ins.data.length)stored=ins.data[0];
+      else{ // error or zero rows: the row may still exist (ambiguous failure)
+        const found=await resolveStored();
+        if(found&&found!=='unknown'&&found.enquiry_id===e.id)stored=found;
+        else if(found===null){
+          // Confirmed NOT stored: clean the orphan upload, keep composer.
+          if(pending.uploaded&&pending.path&&isCurrentAuthContext(sendCtx)){
+            const done=await removeOrphanUpload(sendCtx,pending.path);
+            if(done)pending.uploaded=false;else queueOrphanUpload(sendCtx.uid,pending.path);
+          }
+          throw ins.error||new Error('No message row was created.');
+        }else throw ins.error||new Error('Message could not be confirmed as stored.');
       }
-      if(!isCurrentAuthContext(ctx)||openThreadId!==e.id)return;
-      openThread(e); // reload persisted thread
+      if(!stored||stored.enquiry_id!==e.id||stored.sender_id!==sendCtx.uid)
+        throw new Error('Message could not be confirmed as stored.');
+      if(pendingMessage===pending)pendingMessage=null;
+      if(!isCurrentAuthContext(sendCtx)||openThreadId!==e.id)return; // persisted; don't render for another account
+      openThread(e); // reload persisted thread — composer clears only now
     }catch(err){
-      if(isCurrentAuthContext(ctx)){send.disabled=false;
-        st.textContent='Message failed: '+errText(err)+' Your text is kept — please retry.';}
-    }finally{messageInFlight=false;}
+      if(isCurrentAuthContext(sendCtx)&&openThreadId===e.id){
+        send.disabled=false;
+        st.textContent='Message failed: '+errText(err)+' Your text and attachment are kept — retry sends the same message safely.';
+      }
+    }finally{messageOpsInFlight.delete(opKey);}
   };
 }
 
