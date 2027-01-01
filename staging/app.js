@@ -1059,7 +1059,8 @@ async function toggleSaved(creatorId){
     alert('Saved creators: '+errText(e));return false;
   }finally{savedOpsInFlight.delete(opKey);}
 }
-function enquiryNextAction(e){
+function enquiryNextAction(e,hasIssuedQuote){
+  if(hasIssuedQuote)return 'Review and accept the quotation in Project Enquiries';
   if(e.quotation)return 'Review the quotation in Project Enquiries';
   if(e.reply)return 'Read the creator reply in Project Enquiries';
   return 'Awaiting creator reply';
@@ -1141,7 +1142,11 @@ async function loadDashboard(){
   if(counts)unreadCounts=counts;
   if($('view-dashboard').hidden)return;
   const awaiting=enquiries.filter(e=>!e.reply&&!e.quotation).length;
-  const quoted=enquiries.filter(e=>e.quotation).length;
+  let issuedQuoteFor=new Set();
+  try{const qr=await sb.from('quotations').select('enquiry_id').eq('status','issued');
+    if(!isCurrentAuthContext(ctx))return;
+    if(!qr.error)issuedQuoteFor=new Set((qr.data||[]).map(x=>x.enquiry_id));}catch{}
+  const quoted=enquiries.filter(e=>issuedQuoteFor.has(e.id)||e.quotation).length;
   const {active}=savedCreatorRows();
   const metric=(n,label)=>'<div><b>'+n+'</b><span>'+label+'</span></div>';
   box.innerHTML='<p class="muted">Welcome, '+esc(ctx.company||ctx.name)
@@ -1161,12 +1166,12 @@ async function loadDashboard(){
     +(enquiries.length?enquiries.map(e=>'<div class="msg"><b>'+esc(e.need)+'</b> '
        +'<span class="badge" data-unread-for="'+esc(e.id)+'" '+(unreadCounts.get(e.id)?'':'hidden')+'>'+(unreadCounts.get(e.id)||0)+' unread</span> '
        +'<span class="muted">with '+esc(e.creator_name)+' · '+esc(e.budget)+' · '+esc(e.timeline)+'</span>'
-       +'<p class="muted">Next action: '+esc(enquiryNextAction(e))+'</p>'
+       +'<p class="muted">Next action: '+esc(enquiryNextAction(e,issuedQuoteFor.has(e.id)))+'</p>'
        +(e.quotation?'<p>Quotation: '+esc(e.quotation)+'</p>':e.reply?'<p>Reply: '+esc(e.reply)+'</p>':'')
        +'</div>').join('')
       :'<p class="muted">No project discussions yet. Discover a creator and choose Discuss Project to start one.</p>')
     +'<h3>Active &amp; completed projects</h3>'
-    +'<p class="muted">No projects yet. A project workspace begins after you accept a creator quotation — that step arrives in a later phase, and no payment is taken in Phase 3.</p>'
+    +'<p class="muted">No projects yet. Accept a creator quotation in Project Enquiries to create your agreement. The project workspace arrives in Phase 3E, and no payment is taken in Phase 3.</p>'
     +'<h3>Saved creators</h3>'+savedListHtml();
   bindNav(box);bindSavedList(box,loadDashboard);
 }
@@ -1449,6 +1454,229 @@ function bindAttachButtons(root,ctx,e){
     }finally{if(document.contains(el))el.disabled=false;}
   });
 }
+
+/* ===== Phase 3D: quotation & agreement =====
+   Creator issues immutable versioned quotations (integer minor units, exact
+   totals); client accepts the current valid version via the atomic
+   accept_quotation() RPC, which snapshots ONE agreement. No payment is
+   collected in Phase 3. Pre-migration the panel shows a setup note and the
+   legacy Reply / Quotation + chat keep working. */
+const quoteOpsInFlight=new Set(); // 'uid:enquiryId'
+const CUR_SYM={INR:'\u20B9',USD:'$',AED:'AED ',EUR:'\u20AC',GBP:'\u00A3'};
+function parseMoneyMinor(raw){ // exact decimal -> minor units, never float money
+  const t=String(raw||'').trim().replace(/,/g,'');
+  const m=t.match(/^(\d{1,9})(?:\.(\d{1,2}))?$/);if(!m)return null;
+  const minor=Number(m[1])*100+Number((m[2]||'').padEnd(2,'0')||0);
+  return minor>0?minor:null;
+}
+function fmtMoney(minor,currency){
+  const n=Number(minor)||0,whole=Math.floor(n/100),paise=n%100;
+  return (CUR_SYM[currency]||((currency||'INR')+' '))
+    +whole.toLocaleString('en-IN')+(paise?'.'+String(paise).padStart(2,'0'):'');
+}
+function parseQuoteItems(text){ // one per line: Description | 15000
+  const items=[];let total=0;
+  for(const line of String(text||'').split('\n')){
+    if(!line.trim())continue;
+    const i=line.lastIndexOf('|');
+    if(i<0)return {error:'Each line item needs the form: Description | amount'};
+    const description=line.slice(0,i).trim(),minor=parseMoneyMinor(line.slice(i+1));
+    if(!description||description.length>200)return {error:'Line item descriptions must be 1–200 characters.'};
+    if(!minor)return {error:'Amounts must be positive numbers, e.g. 15000 or 15000.50'};
+    items.push({description,amount_minor:minor});total+=minor;
+  }
+  if(!items.length)return {error:'Add at least one line item.'};
+  if(items.length>30)return {error:'Maximum 30 line items.'};
+  return {items,total};
+}
+async function fetchQuotations(ctx,e){
+  try{
+    const [qr,ar]=await Promise.all([
+      sb.from('quotations').select('*').eq('enquiry_id',e.id).order('version',{ascending:false}),
+      sb.from('agreements').select('*').eq('enquiry_id',e.id).maybeSingle()]);
+    if(!isCurrentAuthContext(ctx)||openThreadId!==e.id)return null; // stale discard
+    if(qr.error||ar.error){
+      if(/quotations|agreements|relation|schema cache/i.test(((qr.error||ar.error)||{}).message||''))
+        return {setupNeeded:true,quotes:[],agreement:null};
+      return {setupNeeded:false,quotes:[],agreement:null,error:errText(qr.error||ar.error)};
+    }
+    return {setupNeeded:false,quotes:qr.data||[],agreement:ar.data||null};
+  }catch(err){
+    if(!isCurrentAuthContext(ctx)||openThreadId!==e.id)return null;
+    return {setupNeeded:false,quotes:[],agreement:null,error:errText(err)};
+  }
+}
+function quoteTermsHtml(q){
+  const rows=[['Deliverables',q.deliverables],['Milestones',q.milestones],
+    ['Revision rounds included',q.revision_rounds==null?'':String(q.revision_rounds)],
+    ['Delivery deadline',q.deadline||''],['Inclusions',q.inclusions],
+    ['Exclusions',q.exclusions],['Usage rights',q.rights_terms],
+    ['Source files',q.source_file_terms],['Creator note',q.note],
+    ['Client response',q.client_note]];
+  return rows.filter(r=>r[1]).map(r=>'<p><b>'+esc(r[0])+':</b><br>'
+    +esc(r[1]).replace(/\n/g,'<br>')+'</p>').join('');
+}
+function quoteCardHtml(q,e,ctx,hasAgreement){
+  const expired=q.status==='issued'&&new Date(q.expires_at)<=new Date();
+  const status=expired?'expired':q.status.replace('_',' ');
+  const items=(Array.isArray(q.line_items)?q.line_items:[]).map(it=>
+    '<div class="quote-line"><span>'+esc(it.description)+'</span><b>'
+    +esc(fmtMoney(it.amount_minor,q.currency))+'</b></div>').join('');
+  const canRespond=ctx.uid===e.client_id&&q.status==='issued'&&!expired&&!hasAgreement;
+  return '<div class="quote-card"><div class="quote-head"><b>Quotation v'+esc(q.version)
+    +'</b><span class="badge">'+esc(status)+'</span></div>'
+    +items
+    +'<div class="quote-line quote-total"><span>Project price</span><b>'
+    +esc(fmtMoney(q.total_minor,q.currency))+'</b></div>'
+    +'<p class="muted">Issued '+esc(fmtTime(q.created_at))+' · valid until '
+    +esc(fmtTime(q.expires_at))+'</p>'+quoteTermsHtml(q)
+    +(canRespond?'<label>Response note (for changes / decline, optional)'
+      +'<input id="q-note-'+esc(q.id)+'" maxlength="1000" placeholder="e.g. Please add the cutdowns"></label>'
+      +'<p><button class="btn primary" data-q-accept="'+esc(q.id)+'">Accept Quotation</button> '
+      +'<button class="btn ghost" data-q-changes="'+esc(q.id)+'">Request Changes</button> '
+      +'<button class="btn ghost" data-q-decline="'+esc(q.id)+'">Decline</button></p>'
+      +'<p class="muted">Accepting creates the agreement snapshot. No payment is collected in Phase 3.</p>':'')
+    +'</div>';
+}
+function agreementHtml(a,e){
+  const snap=a.snapshot||{};
+  return '<div class="quote-card agreement-card"><div class="quote-head">'
+    +'<b>Agreement accepted \u2713</b><span class="badge">agreed</span></div>'
+    +'<p>'+esc(snap.project_title||e.need)+' · Quotation v'+esc(snap.quotation_version||'')
+    +' · <b>'+esc(fmtMoney(snap.total_minor,snap.currency))+'</b></p>'
+    +(Array.isArray(snap.line_items)?snap.line_items.map(it=>
+      '<div class="quote-line"><span>'+esc(it.description)+'</span><b>'
+      +esc(fmtMoney(it.amount_minor,snap.currency))+'</b></div>').join(''):'')
+    +quoteTermsHtml(snap)
+    +'<p class="muted">Accepted '+esc(fmtTime(a.accepted_at))
+    +' by '+esc(e.client_name)+'. These terms are locked; scope changes need a separately accepted change order. '
+    +'No payment has been collected — the project workspace arrives in Phase 3E.</p></div>';
+}
+const quoteDraftKey=(uid,id)=>'wach_quote_draft:'+uid+':'+id;
+function quotePanelHtml(ctx,e,qdata,closed,showForm){
+  if(!qdata)return '';
+  let h='<details class="chat-quote quote-panel" id="tmQuotePanel"'
+    +((showForm||(qdata.quotes&&qdata.quotes.length)||qdata.agreement)?' open':'')
+    +'><summary>Quotation &amp; Agreement</summary>';
+  if(qdata.setupNeeded)
+    h+='<p class="muted">Quotations are being set up. The discussion above is saved; please check back shortly.</p>';
+  else if(qdata.error)
+    h+='<p class="muted">Quotations could not be loaded: '+esc(qdata.error)
+      +' This is a loading problem, not an empty quotation list.</p>';
+  else{
+    if(qdata.agreement)h+=agreementHtml(qdata.agreement,e);
+    h+=(qdata.quotes||[]).map(q=>quoteCardHtml(q,e,ctx,!!qdata.agreement)).join('');
+    if(!qdata.quotes.length&&!qdata.agreement)
+      h+='<p class="muted">No quotation yet. '
+        +(ctx.uid===e.creator_id?'Issue one below when the scope is clear.'
+          :'The creator will issue a quotation here when the scope is clear.')+'</p>';
+    if(ctx.uid===e.creator_id&&!closed&&!qdata.agreement){
+      let d={};try{d=JSON.parse(sessionStorage.getItem(quoteDraftKey(ctx.uid,e.id))||'{}')}catch{}
+      const in7=new Date(Date.now()+7*864e5).toISOString().slice(0,10);
+      h+='<h4>'+(qdata.quotes.length?'Issue revised quotation':'Create quotation')+'</h4>'
+       +'<p class="muted">You set the price and terms. Issuing a new version supersedes the previous unaccepted one; issued versions cannot be edited.</p>'
+       +'<label>Line items — one per line: Description | amount'
+       +'<textarea id="q-items" rows="4" maxlength="4000" placeholder="Creative edit | 20000&#10;Motion graphics | 5000">'+esc(d.items||'')+'</textarea></label>'
+       +'<label>Currency<select id="q-currency">'
+       +['INR','USD','AED','EUR','GBP'].map(c=>'<option'+(d.currency===c?' selected':'')+'>'+c+'</option>').join('')
+       +'</select></label>'
+       +'<label>Deliverables<textarea id="q-deliverables" maxlength="2000" placeholder="1 x 60-second master&#10;2 x 15-second cutdowns">'+esc(d.deliverables||e.deliverables||'')+'</textarea></label>'
+       +'<label>Milestone plan<textarea id="q-milestones" maxlength="2000" placeholder="First cut, then final delivery">'+esc(d.milestones||'')+'</textarea></label>'
+       +'<label>Included revision rounds<input id="q-revisions" type="number" min="0" max="20" value="'+esc(d.revisions||'2')+'"></label>'
+       +'<label>Delivery deadline<input id="q-deadline" type="date" value="'+esc(d.deadline||e.deadline||'')+'"></label>'
+       +'<label>Quotation valid until<input id="q-expiry" type="date" value="'+esc(d.expiry||in7)+'"></label>'
+       +'<label>Inclusions<textarea id="q-inclusions" maxlength="2000">'+esc(d.inclusions||'')+'</textarea></label>'
+       +'<label>Exclusions<textarea id="q-exclusions" maxlength="2000">'+esc(d.exclusions||'')+'</textarea></label>'
+       +'<label>Usage rights<textarea id="q-rights" maxlength="2000" placeholder="e.g. Organic social + website, 1 year">'+esc(d.rights||'')+'</textarea></label>'
+       +'<label>Source-file terms<textarea id="q-source" maxlength="2000" placeholder="e.g. Project files included / not included">'+esc(d.source||'')+'</textarea></label>'
+       +'<label>Note<textarea id="q-note" maxlength="2000">'+esc(d.note||'')+'</textarea></label>'
+       +'<p class="quote-preview" id="q-preview"></p>'
+       +'<button class="btn primary" id="qIssue" type="button">Issue Quotation</button>'
+       +'<p id="q-status" role="status"></p>';
+    }
+  }
+  return h+'</details>';
+}
+function bindQuotePanel(box,ctx,e){
+  const readForm=()=>({items:$('q-items')?$('q-items').value:'',currency:$('q-currency')?$('q-currency').value:'INR',
+    deliverables:$('q-deliverables')?$('q-deliverables').value:'',milestones:$('q-milestones')?$('q-milestones').value:'',
+    revisions:$('q-revisions')?$('q-revisions').value:'2',deadline:$('q-deadline')?$('q-deadline').value:'',
+    expiry:$('q-expiry')?$('q-expiry').value:'',inclusions:$('q-inclusions')?$('q-inclusions').value:'',
+    exclusions:$('q-exclusions')?$('q-exclusions').value:'',rights:$('q-rights')?$('q-rights').value:'',
+    source:$('q-source')?$('q-source').value:'',note:$('q-note')?$('q-note').value:''});
+  const preview=()=>{const el=$('q-preview');if(!el)return;const f=readForm();
+    const r=parseQuoteItems(f.items);
+    el.textContent=r.error?'':('Total: '+fmtMoney(r.total,f.currency));
+    try{sessionStorage.setItem(quoteDraftKey(ctx.uid,e.id),JSON.stringify(f));}catch{}};
+  ['q-items','q-currency','q-deliverables','q-milestones','q-revisions','q-deadline',
+   'q-expiry','q-inclusions','q-exclusions','q-rights','q-source','q-note']
+   .forEach(id=>{const el=$(id);if(el)el.addEventListener('input',preview);});
+  preview();
+  const issue=$('qIssue');
+  if(issue)issue.onclick=async()=>{
+    const ictx=captureAuthContext(false),st=$('q-status');
+    if(!ictx||ictx.uid!==ctx.uid||ictx.uid!==e.creator_id||openThreadId!==e.id){
+      if(st)st.textContent='Account changed — quotation not issued.';return;}
+    const opKey=ictx.uid+':'+e.id;if(quoteOpsInFlight.has(opKey))return;
+    const f=readForm(),r=parseQuoteItems(f.items);
+    if(r.error){st.textContent=r.error;return;}
+    const revisions=Number(f.revisions);
+    if(!Number.isInteger(revisions)||revisions<0||revisions>20){
+      st.textContent='Revision rounds must be a whole number from 0 to 20.';return;}
+    if(!f.expiry||new Date(f.expiry+'T23:59:59')<=new Date()){
+      st.textContent='Quotation valid-until date must be in the future.';return;}
+    quoteOpsInFlight.add(opKey);issue.disabled=true;st.textContent='Issuing…';
+    try{
+      const {data:rows,error}=await sb.from('quotations').insert({
+        enquiry_id:e.id,creator_id:ictx.uid,version:0,currency:f.currency,
+        line_items:r.items,total_minor:r.total,
+        deliverables:f.deliverables.trim()||null,milestones:f.milestones.trim()||null,
+        revision_rounds:revisions,deadline:f.deadline||null,
+        expires_at:new Date(f.expiry+'T23:59:59').toISOString(),
+        inclusions:f.inclusions.trim()||null,exclusions:f.exclusions.trim()||null,
+        rights_terms:f.rights.trim()||null,source_file_terms:f.source.trim()||null,
+        note:f.note.trim()||null}).select('*');
+      if(!isCurrentAuthContext(ictx)||openThreadId!==e.id)return;
+      if(error){st.textContent='Quotation failed: '+error.message+' Your draft is kept.';return;}
+      if(!rows||!rows.length){st.textContent='Quotation failed: no quotation row was created. Your draft is kept.';return;}
+      try{sessionStorage.removeItem(quoteDraftKey(ictx.uid,e.id));}catch{}
+      openThread(e,{showQuotation:true});
+    }catch(err){if(st&&isCurrentAuthContext(ictx))
+      st.textContent='Quotation failed: '+errText(err)+' Your draft is kept.';}
+    finally{quoteOpsInFlight.delete(opKey);
+      if(document.contains(issue))issue.disabled=false;}
+  };
+  const respond=async(qid,next)=>{
+    const rctx=captureAuthContext(false);
+    if(!rctx||rctx.uid!==ctx.uid||rctx.uid!==e.client_id||openThreadId!==e.id)return;
+    const opKey=rctx.uid+':'+e.id;if(quoteOpsInFlight.has(opKey))return;
+    if(next==='accepted'&&!confirm('Accept this quotation? The agreed terms will be locked as your agreement. No payment is collected in Phase 3.'))return;
+    quoteOpsInFlight.add(opKey);
+    try{
+      let error=null;
+      if(next==='accepted'){
+        const r=await sb.rpc('accept_quotation',{p_quotation_id:qid});error=r.error;
+        if(!error&&!r.data)error=new Error('Agreement could not be confirmed.');
+      }else{
+        const noteEl=$('q-note-'+qid);
+        const r=await sb.from('quotations')
+          .update({status:next,client_note:noteEl?noteEl.value.trim()||null:null})
+          .eq('id',qid).eq('enquiry_id',e.id).eq('status','issued').select('id,status');
+        error=r.error;
+        if(!error&&(!r.data||!r.data.length))
+          error=new Error('This quotation is no longer current. Please refresh.');
+      }
+      if(!isCurrentAuthContext(rctx)||openThreadId!==e.id)return;
+      if(error){alert('Quotation: '+error.message);return;}
+      openThread(e,{showQuotation:true});
+    }catch(err){if(isCurrentAuthContext(rctx))alert('Quotation: '+errText(err));}
+    finally{quoteOpsInFlight.delete(opKey);}
+  };
+  box.querySelectorAll('[data-q-accept]').forEach(el=>el.onclick=()=>respond(el.dataset.qAccept,'accepted'));
+  box.querySelectorAll('[data-q-changes]').forEach(el=>el.onclick=()=>respond(el.dataset.qChanges,'changes_requested'));
+  box.querySelectorAll('[data-q-decline]').forEach(el=>el.onclick=()=>respond(el.dataset.qDecline,'declined'));
+}
+
 async function openThread(e,opts){
   const ctx=captureAuthContext(false);if(!ctx)return;
   if(ctx.uid!==e.client_id&&ctx.uid!==e.creator_id)return; // participants only
@@ -1462,6 +1690,8 @@ async function openThread(e,opts){
   catch(err){if(isCurrentAuthContext(ctx)&&openThreadId===e.id)
     box.innerHTML='<p class="muted">Could not load messages: '+esc(errText(err))+' This is a loading problem, not an empty discussion.</p>';return}
   if(!page)return; // stale response discarded
+  const qdata=await fetchQuotations(ctx,e);
+  if(!qdata)return; // stale response discarded
   const setupNeeded=page.setupNeeded,msgs=page.rows;
   threadMessages=msgs;threadHasOlder=page.hasOlder;
   const other=ctx.uid===e.client_id?e.creator_name:e.client_name;
@@ -1485,6 +1715,7 @@ async function openThread(e,opts){
        +'<label>Quotation (optional)<input id="tm-quotation" maxlength="500" placeholder="e.g. \u20B915,000 \u00B7 delivery in 1 week" value="'+esc(e.quotation||'')+'"></label>'
        +'<button class="btn primary" id="tmQuoteSave" type="button">Save Reply / Quotation</button>'
        +'<p id="tm-quote-status" role="status"></p></details>':'')
+    +quotePanelHtml(ctx,e,qdata,closed,opts&&opts.showQuotation)
     +(threadHasOlder?'<button class="btn ghost" id="tmOlder">Load older messages</button>':'')
     +'<div class="thread-msgs" id="tmMsgs" aria-live="polite">'
     +(setupNeeded?'<p class="muted">Messaging is being set up. The brief above is saved; please check back shortly.</p>'
@@ -1505,6 +1736,7 @@ async function openThread(e,opts){
     +'</div>';
   if(window.innerWidth<900)box.scrollIntoView({behavior:'smooth',block:'start'});
   bindAttachButtons(box,ctx,e);
+  bindQuotePanel(box,ctx,e);
   scrollThreadBottom();
   const bodyEl0=$('tm-body');
   if(bodyEl0){bodyEl0.addEventListener('input',()=>saveThreadDraft(ctx,e));

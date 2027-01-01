@@ -186,3 +186,15 @@ a.chip{text-decoration:none;display:inline-block}
 .chat-item{min-width:260px}.thread-msgs{max-height:46vh}}
 @media(max-width:640px){.bubble{max-width:92%}.chat-item{min-width:230px}
 .chat-composer{gap:8px}.attach-btn{width:44px;height:44px}}
+
+/* Phase 3D quotation & agreement — charcoal + lime */
+.quote-panel h4{margin:16px 0 6px}
+.quote-panel textarea,.quote-panel input,.quote-panel select{max-width:none}
+.quote-card{border:1px solid #3a3a3a;border-radius:14px;padding:14px;margin:12px 0;background:#202020}
+.agreement-card{border-color:#C8F539;background:#232b14}
+.quote-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.quote-line{display:flex;justify-content:space-between;gap:16px;padding:6px 0;border-bottom:1px solid #2c2c2c}
+.quote-line span{overflow-wrap:anywhere}.quote-line b{white-space:nowrap}
+.quote-total{border-bottom:none;font-size:17px}.quote-total b{color:#C8F539}
+.quote-preview{font-weight:800;color:#C8F539;min-height:20px}
+@media(max-width:640px){.quote-card{padding:12px}.quote-card .btn{margin:0 6px 8px 0}}
