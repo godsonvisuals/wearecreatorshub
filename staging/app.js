@@ -46,6 +46,18 @@ function embedFor(link){
 const $=id=>document.getElementById(id);
 const isCreator=()=>state.profile&&state.profile.role==='Creator';
 const isClient=()=>state.profile&&state.profile.role==='Client';
+/* Phase 2A username identity: lowercase, 3-30, letters/numbers/underscore.
+   DB enforces case-insensitive uniqueness; this mirrors it for instant feedback. */
+const USERNAME_RE=/^[a-z0-9][a-z0-9_]{2,29}$/;
+const RESERVED_USERNAMES=new Set(['admin','api','app','creators','discuss','earnings','enquiries','feedback','home','login','logout','privacy','publish','register','safestart','settings','signin','support','terms','wearecreators','wearecreatorshub']);
+const normalizeUsername=x=>String(x||'').trim().toLowerCase().replace(/^@/,'');
+const usernameProblem=x=>{const u=normalizeUsername(x);if(!u)return '';if(!USERNAME_RE.test(u))return 'Username must be 3–30 characters: lowercase letters, numbers or underscore, starting with a letter or number.';if(RESERVED_USERNAMES.has(u))return 'That username is reserved. Please choose another.';return '';};
+async function usernameAvailable(u){ // true/false, or null when check unavailable (DB unique index still protects)
+  try{const {data,error}=await sb.rpc('username_available',{candidate:u});if(!error)return data===true;}catch{}
+  try{const {data,error}=await sb.from('public_profiles').select('id').eq('username',u).maybeSingle();if(!error)return !data;}catch{}
+  return null;
+}
+const profileShareUrl=u=>location.origin+location.pathname+'?u='+encodeURIComponent(u);
 let enquiryInFlight=false;
 let publishInFlight=false;
 let isRecoverySession=false; // true only from a recovery link / PASSWORD_RECOVERY event
@@ -108,7 +120,12 @@ async function refreshAuthOnce(){
         let intended='';try{intended=localStorage.getItem('wach_intended_role')||''}catch{}
         const role=['Creator','Client'].includes(md.role)?md.role:(['Creator','Client'].includes(intended)?intended:'Creator');
         const name=md.name||md.full_name||state.user.email?.split('@')[0]||'Creator';
-        let {data:np,error:ie}=await sb.from('profiles').insert({id:state.user.id,name,role,city:md.city||''}).select().single();
+        const uname=role==='Creator'&&!usernameProblem(md.username)?normalizeUsername(md.username)||null:null;
+        let {data:np,error:ie}=await sb.from('profiles').insert({id:state.user.id,name,role,city:md.city||'',username:uname}).select().single();
+        if(ie&&uname){ // username may have been taken meanwhile: never block account creation
+          const retry=await sb.from('profiles').insert({id:state.user.id,name,role,city:md.city||''}).select().single();
+          if(!retry.error){np=retry.data;ie=null;state.profileError='Your chosen username was taken, so your profile was created without one. Choose a username in Settings.';}
+        }
         if(ie){ // concurrent first-login may have created it first: re-select before failing
           const {data:again,error:re}=await sb.from('profiles').select('*').eq('id',state.user.id).maybeSingle();
           if(again&&!re){np=again;ie=null;}
@@ -148,13 +165,16 @@ async function signIn(){
 async function register(){
   const name=$('rg-name').value.trim(),email=$('rg-email').value.trim(),
         city=$('rg-city').value.trim(),pass=$('rg-pass').value,msg=$('rg-msg');
+  const username=state.role==='Creator'?normalizeUsername($('rg-username').value):'';
   if(!name||!email.includes('@')||pass.length<8){msg.textContent='Name, valid email and 8+ character password required.';return}
+  const up=usernameProblem(username);if(up){msg.textContent=up;return}
   $('rgBtn').disabled=true;
   try{
-    const {data,error}=await sb.auth.signUp({email,password:pass,options:{data:{name,role:state.role,city},emailRedirectTo:location.origin+location.pathname}});
+    if(username&&await usernameAvailable(username)===false){msg.textContent='That username is already taken. Please choose another.';return}
+    const {data,error}=await sb.auth.signUp({email,password:pass,options:{data:{name,role:state.role,city,username:username||undefined},emailRedirectTo:location.origin+location.pathname}});
     if(error){msg.textContent=error.message;return}
     if(data.user&&data.session){
-      let {error:pe}=await sb.from('profiles').insert({id:data.user.id,name,role:state.role,city}).select('id');
+      let {error:pe}=await sb.from('profiles').insert({id:data.user.id,name,role:state.role,city,username:username||null}).select('id');
       if(pe){ // insert may have raced refreshAuth: re-select before failing
         const {data:again,error:re}=await sb.from('profiles').select('id').eq('id',data.user.id).maybeSingle();
         if(again&&!re)pe=null;
@@ -176,9 +196,9 @@ async function google(){
   }catch(e){msg.textContent='Google sign-in failed: '+errText(e);if(btn)btn.disabled=false;}
 }
 function clearSettingsFields(){
-  ['st-name','st-company','st-city','st-phone','st-about','st-lang','st-rate','st-cur-pass','st-new-pass','st-new-pass2'].forEach(id=>{const el=$(id);if(el)el.value=''});
+  ['st-name','st-username','st-headline','st-skills','st-company','st-city','st-phone','st-about','st-lang','st-rate','st-cur-pass','st-new-pass','st-new-pass2'].forEach(id=>{const el=$(id);if(el)el.value=''});
   ['st-available','st-showcity','st-showrates'].forEach(id=>{const el=$(id);if(el)el.checked=false});
-  ['st-msg','st-pass-msg'].forEach(id=>{const el=$(id);if(el)el.textContent=''});
+  ['st-msg','st-pass-msg','st-username-msg'].forEach(id=>{const el=$(id);if(el)el.textContent=''});
 }
 function clearPasswordFields(){
   ['si-pass','rg-pass','rc-pass','rc-pass2','st-cur-pass','st-new-pass','st-new-pass2'].forEach(id=>{const el=$(id);if(el)el.value=''});
@@ -433,19 +453,36 @@ async function openProfile(creatorId){
    ${client?`<div class="rate"><div><b>${esc(p.company||'Client')}</b><span>${p.company?'Company':'Looking for creative talent'}</span></div>${p.city?`<div><b>${esc(p.city)}</b><span>City</span></div>`:''}</div>
      ${p.about?`<p>${esc(p.about)}</p>`:''}
      ${own?'<button class="btn primary" data-nav="enquiries">Project Enquiries</button>':''}`
-     :`<div class="rate">${p.show_rates&&p.rate?`<div><b>${esc(p.rate)}</b><span>Starting rate</span></div>`:''}
+     :`${p.username?`<p class="muted">@${esc(p.username)}</p>`:''}
+       ${p.headline?`<p><b>${esc(p.headline)}</b></p>`:''}
+       ${p.about?`<p>${esc(p.about)}</p>`:''}
+       <div class="rate">${p.show_rates&&p.rate?`<div><b>${esc(p.rate)}</b><span>Starting rate</span></div>`:''}
+       ${p.skills?`<div><b>${esc(p.skills)}</b><span>Skills</span></div>`:''}
        ${p.languages?`<div><b>${esc(p.languages)}</b><span>Languages</span></div>`:''}</div>
+       ${p.username?'<button class="btn ghost" id="pShare">Copy Portfolio Link</button>':''}
        ${!own&&(!state.profile||isClient())?'<button class="btn primary" id="pDiscuss">Discuss Project</button>':''}`}
    ${own?'<button class="btn ghost" data-nav="settings">Edit Profile / Settings</button>':''}
    ${client?'':`<h3>Portfolio</h3>${worksError?'<p class="muted">Could not refresh this portfolio: '+esc(worksError)+' Showing the last loaded work.</p>':''}<div class="grid">${mine.length?mine.map(cardHtml).join(''):'<p class="muted">No work published yet.</p>'}</div>`}`;
   show('profile');bindNav($('view-profile'));
   $('view-profile').querySelectorAll('[data-work]').forEach(el=>el.onclick=()=>openWork(el.dataset.work));
   const d=$('pDiscuss');if(d)d.onclick=()=>openDiscuss(p.id,p.name);
+  const sh=$('pShare');if(sh)sh.onclick=async()=>{const url=profileShareUrl(p.username);
+    try{await navigator.clipboard.writeText(url);sh.textContent='Link Copied ✓';}
+    catch{prompt('Copy your portfolio link',url);}};
+}
+async function openProfileByUsername(raw){ // shareable ?u=username address (Phase 2A)
+  const u=normalizeUsername(raw);if(!u||usernameProblem(u))return false;
+  try{
+    const {data,error}=await sb.from('public_profiles').select('id').eq('username',u).maybeSingle();
+    if(error)throw error;
+    if(!data){$('feedMsg').textContent='No creator found for @'+u+'.';return false;}
+    await openProfile(data.id);return true;
+  }catch(e){$('feedMsg').textContent='Could not open @'+u+': '+errText(e);return false;}
 }
 function renderCreators(){
   $('creatorList').innerHTML=(creatorsError?'<p class="muted">'+esc(creatorsError)+'</p>':'')+(state.creators.length?state.creators.map(c=>
    `<button class="card" data-creator="${esc(c.id)}"><div class="info"><div class="tag">${esc(c.category||'Creator')}</div>
-    <h3>${esc(c.name)}</h3><p class="muted">${c.show_city?esc(c.city||''):''}${c.available?' · ● Available':''}</p></div></button>`).join('')
+    <h3>${esc(c.name)}</h3><p class="muted">${c.username?'@'+esc(c.username)+' · ':''}${c.headline?esc(c.headline)+' · ':''}${c.show_city?esc(c.city||''):''}${c.available?' · ● Available':''}</p></div></button>`).join('')
    :'<p class="muted">First creators are joining soon.</p>');
   $('creatorList').querySelectorAll('[data-creator]').forEach(el=>el.onclick=()=>openProfile(el.dataset.creator));
 }
@@ -528,9 +565,14 @@ function fillSettings(){
   // Use inline display too: label{display:block} in CSS overrides the hidden attribute.
   const isClient=p.role==='Client';
   const toggle=(ids,show)=>ids.forEach(id=>{const el=$(id);const label=el&&el.closest('label');if(label){label.hidden=!show;label.style.display=show?'':'none';}});
-  toggle(['st-company','st-phone','st-about'],isClient);
-  toggle(['st-lang','st-rate','st-available','st-showcity','st-showrates'],!isClient);
-  $('st-name').value=p.name||'';$('st-company').value=p.company||'';$('st-city').value=p.city||'';
+  toggle(['st-company','st-phone'],isClient);
+  toggle(['st-about'],true); // Client About + Creator bio, same column
+  toggle(['st-username','st-headline','st-skills','st-lang','st-rate','st-available','st-showcity','st-showrates'],!isClient);
+  const um=$('st-username-msg');if(um){um.hidden=isClient;um.style.display=isClient?'none':'';
+    um.textContent=!isClient&&p.username?'Your portfolio link: '+profileShareUrl(p.username):(!isClient?'Choose a unique username to get your shareable portfolio link.':'');}
+  $('st-name').value=p.name||'';$('st-username').value=p.username||'';
+  $('st-headline').value=p.headline||'';$('st-skills').value=p.skills||'';
+  $('st-company').value=p.company||'';$('st-city').value=p.city||'';
   $('st-phone').value=p.phone||'';$('st-about').value=p.about||'';$('st-lang').value=p.languages||'';
   $('st-rate').value=p.rate||'';$('st-available').checked=!!p.available;
   $('st-showcity').checked=p.show_city!==false;$('st-showrates').checked=p.show_rates!==false;
@@ -542,17 +584,29 @@ async function saveSettings(){
   const patch=client
     ?{name:$('st-name').value.trim(),company:$('st-company').value.trim(),city:$('st-city').value.trim(),
       phone:$('st-phone').value.trim(),about:$('st-about').value.trim()}
-    :{name:$('st-name').value.trim(),city:$('st-city').value.trim(),languages:$('st-lang').value.trim(),
+    :{name:$('st-name').value.trim(),username:normalizeUsername($('st-username').value)||null,
+      headline:$('st-headline').value.trim(),skills:$('st-skills').value.trim(),about:$('st-about').value.trim(),
+      city:$('st-city').value.trim(),languages:$('st-lang').value.trim(),
       rate:$('st-rate').value.trim(),available:$('st-available').checked,
       show_city:$('st-showcity').checked,show_rates:$('st-showrates').checked};
   if(!patch.name){$('st-msg').textContent='Name required.';return}
+  if(!client){
+    if(state.profile.username&&!patch.username){$('st-msg').textContent='Your username cannot be removed. You can change it to another available username.';return}
+    const up=usernameProblem(patch.username||'');if(up){$('st-msg').textContent=up;return}
+    if(patch.headline.length>120){$('st-msg').textContent='Headline must be 120 characters or less.';return}
+    if(patch.skills.length>300){$('st-msg').textContent='Skills must be 300 characters or less.';return}
+  }
   $('stBtn').disabled=true;$('st-msg').textContent='Saving…';
+  if(!client&&patch.username&&patch.username!==state.profile.username
+     &&await usernameAvailable(patch.username)===false){
+    $('stBtn').disabled=false;$('st-msg').textContent='That username is already taken. Please choose another.';return;
+  }
   const fields=Object.keys(patch);
   const matches=row=>!!row&&fields.every(f=>(row[f]??'')===(patch[f]??'')||String(row[f]??'')===String(patch[f]??''));
   try{
     const {data:rows,error}=await sb.from('profiles').update(patch).eq('id',state.user.id)
       .select('id,'+fields.join(','));
-    if(error){$('st-msg').textContent='Save failed: '+error.message;return}
+    if(error){$('st-msg').textContent=/username|duplicate|unique/i.test(error.message)?'That username is already taken. Please choose another.':'Save failed: '+error.message;return}
     if(!rows||!rows.length){$('st-msg').textContent='Save failed: no profile row was updated.';return}
     if(!matches(rows[0])){$('st-msg').textContent='Saved, but verification of the returned profile did not match — please reopen Settings and check every field.';return}
     let we=null;
@@ -603,7 +657,28 @@ function init(){
   document.querySelectorAll('.role').forEach(el=>el.onclick=()=>{
     state.role=el.dataset.role;
     document.querySelectorAll('.role').forEach(r=>r.classList.toggle('active',r.dataset.role===state.role));
+    const ru=$('rg-username'),rl=ru&&ru.closest('label'),rm=$('rg-username-msg');
+    const showU=state.role==='Creator';
+    if(rl){rl.hidden=!showU;rl.style.display=showU?'':'none';}
+    if(rm){rm.hidden=!showU;rm.style.display=showU?'':'none';}
   });
+  const wireUsernameCheck=(inputId,msgId,ownUsername)=>{
+    const input=$(inputId),msg=$(msgId);if(!input||!msg)return;
+    let timer=null,seq=0;
+    input.addEventListener('input',()=>{
+      clearTimeout(timer);const my=++seq;const u=normalizeUsername(input.value);
+      if(!u){msg.textContent=msgId==='st-username-msg'&&state.profile&&state.profile.username?'Your portfolio link: '+profileShareUrl(state.profile.username):'';return}
+      const problem=usernameProblem(u);if(problem){msg.textContent=problem;return}
+      if(ownUsername&&state.profile&&u===state.profile.username){msg.textContent='This is your current username ✓';return}
+      msg.textContent='Checking availability…';
+      timer=setTimeout(async()=>{const ok=await usernameAvailable(u);
+        if(my!==seq)return;
+        msg.textContent=ok===true?'@'+u+' is available ✓':ok===false?'@'+u+' is already taken.':'Could not check availability right now — saving will verify it.';
+      },400);
+    });
+  };
+  wireUsernameCheck('rg-username','rg-username-msg',false);
+  wireUsernameCheck('st-username','st-username-msg',true);
   $('siBtn').onclick=signIn;$('rgBtn').onclick=register;$('googleBtn').onclick=google;
   $('forgotBtn').onclick=openRecovery;$('rcSendBtn').onclick=sendRecovery;$('rcUpdateBtn').onclick=updatePassword;$('logoutBtn').onclick=logout;const mOut=$('mobileLogoutBtn');if(mOut)mOut.onclick=logout;const fb=$('fbBtn');if(fb)fb.onclick=sendFeedback;$('pubBtn').onclick=publish;$('stBtn').onclick=saveSettings;const stPass=$('stPassBtn');if(stPass)stPass.onclick=changePassword;
   const mine=()=>{if(requireAuth())openProfile(state.user.id)};
@@ -611,6 +686,8 @@ function init(){
   bindNav();
   // Never await Supabase calls inside onAuthStateChange (auth lock deadlock risk): defer all work.
   sb.auth.onAuthStateChange((event)=>{setTimeout(()=>{if(event==='PASSWORD_RECOVERY'){isRecoverySession=true;show('recovery');$('rc-msg').textContent='Set your new password below.'}if(event==='SIGNED_OUT')isRecoverySession=false;refreshAuth()},0)});
-  checkRecoveryHash();refreshAuth().then(async()=>{await loadCreators();await loadWorks();});
+  const sharedUser=new URLSearchParams(location.search).get('u');
+  checkRecoveryHash();refreshAuth().then(async()=>{await loadCreators();await loadWorks();
+    if(sharedUser)await openProfileByUsername(sharedUser);});
 }
 document.addEventListener('DOMContentLoaded',init);

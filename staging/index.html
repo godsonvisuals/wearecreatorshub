@@ -71,6 +71,8 @@
   <h2>Create Account</h2>
   <div class="roleRow"><button class="chip role active" data-role="Creator">I am a Creator</button><button class="chip role" data-role="Client">I am a Client</button></div>
   <label>Full name *<input id="rg-name"></label>
+  <label>Username (Creators, optional)<input id="rg-username" autocomplete="username" placeholder="e.g. godsonvisuals"></label>
+  <p class="muted" id="rg-username-msg" role="status"></p>
   <label>Email *<input id="rg-email" type="email"></label>
   <label>City<input id="rg-city"></label>
   <label>Password (min 8) *<input id="rg-pass" type="password"></label>
@@ -91,6 +93,10 @@
  <section id="view-settings" class="view" hidden>
   <h2>Settings</h2>
   <label>Display name<input id="st-name"></label>
+  <label>Username<input id="st-username" autocomplete="username" placeholder="e.g. godsonvisuals"></label>
+  <p class="muted" id="st-username-msg" role="status"></p>
+  <label>Headline<input id="st-headline" placeholder="e.g. Senior Video Editor &amp; Creative Producer"></label>
+  <label>Skills<input id="st-skills" placeholder="e.g. Video Editing, Animation, Color Grading"></label>
   <label>Company<input id="st-company"></label>
   <label>City<input id="st-city"></label>
   <label>Phone<input id="st-phone" type="tel" autocomplete="tel"></label>
