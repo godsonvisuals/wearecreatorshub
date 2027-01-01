@@ -1,5 +1,5 @@
 # Database migrations — applied status (staging xeipjbfdqdfwfnjoueur)
-Updated 2027-01-01 ~21:30 IST. Production: none of the Phase 2/3 staging
+Updated 2027-01-01 ~22:33 IST. Production: none of the Phase 2/3 staging
 migrations applied; production deploy not approved.
 Rule: run FULL files in Supabase SQL Editor, never shortened versions
 (shortened runs caused the Phase 3C/3D schema gaps found in audit).
@@ -35,6 +35,25 @@ Rule: run FULL files in Supabase SQL Editor, never shortened versions
   `2027-01-01-phase3d-accept-fix.sql` were NOT run as full files.
   Reconcile into one reproducible migration before production.
 
+- `2027-01-01-closed-immutable-enforcement.sql` — applied 2027-01-01
+  ~22:05 IST, live re-probe PASS (closed discussion writes + immutable
+  quotation/agreement terms).
+- `2027-01-01-message-tamper-discussion-transition-enforcement.sql` —
+  applied 2027-01-01 (before ~22:32 IST re-probe). Fixes independent-QC
+  BUG-01 (recipient message tampering) + BUG-02 (closed discussion
+  reopen). Live re-probe `qc/message_tamper_discussion_transition_probe.py`
+  rerun 2027-01-01 ~22:32 IST: **31/31 PASS, RESULT PASS** (dummy
+  creator.a/client.a/client.b, staging only, production untouched).
+  Evidence: recipient/sender/outsider body, attachment metadata,
+  created_at, sender_id and enquiry_id edits blocked (403 "message
+  content cannot be changed" / 0 rows); recipient read_at allowed,
+  cannot be cleared, sender cannot set own read_at; message delete
+  403; wrong-role transitions blocked (client decline / creator
+  withdraw 403), client withdraw + creator decline allowed,
+  withdrawn/declined cannot reopen or move (403), closed reply edit
+  blocked, insert as withdrawn blocked; quotation issue/accept,
+  post-agreement messaging + read_at preserved.
+
 ## Prepared, not applied / superseded
 - `2027-01-01-phase2-final-constraints.sql` — partially superseded by
   audit corrections.
@@ -44,4 +63,6 @@ Rule: run FULL files in Supabase SQL Editor, never shortened versions
 ## Pending
 - Validate profiles CHECKs (NOT VALID) after invalid-row check.
 - Reconcile live staging schema into reproducible production migration.
-- Docs commit to GitHub repo (audit/, db/, qc/ probes) via founder Chrome.
+- Commit to GitHub repo: `2027-01-01-message-tamper-discussion-transition-enforcement.sql`,
+  `qc/message_tamper_discussion_transition_probe.py` and this updated
+  README (earlier audit/, db/, qc/ batches committed 2027-01-01).
