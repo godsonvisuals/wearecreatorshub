@@ -74,6 +74,7 @@ function syncCreatorNames(){ // keep work cards in step with the freshest known 
 
 /* ===== UI navigation ===== */
 function show(view){
+  if(view!=='portfolio')document.body.classList.remove('portfolio-mode');
   if(view==='publish'&&!isCreator()){ // form itself requires a Creator sign-in, not just submit
     const signedIn=!!state.user;
     view=signedIn?'home':'signin';
@@ -459,26 +460,72 @@ async function openProfile(creatorId){
        <div class="rate">${p.show_rates&&p.rate?`<div><b>${esc(p.rate)}</b><span>Starting rate</span></div>`:''}
        ${p.skills?`<div><b>${esc(p.skills)}</b><span>Skills</span></div>`:''}
        ${p.languages?`<div><b>${esc(p.languages)}</b><span>Languages</span></div>`:''}</div>
-       ${p.username?'<button class="btn ghost" id="pShare">Copy Portfolio Link</button>':''}
+       ${p.username?'<button class="btn ghost" id="pShare">Copy Portfolio Link</button><button class="btn ghost" id="pSite">View Portfolio Website</button>':''}
        ${!own&&(!state.profile||isClient())?'<button class="btn primary" id="pDiscuss">Discuss Project</button>':''}`}
    ${own?'<button class="btn ghost" data-nav="settings">Edit Profile / Settings</button>':''}
    ${client?'':`<h3>Portfolio</h3>${worksError?'<p class="muted">Could not refresh this portfolio: '+esc(worksError)+' Showing the last loaded work.</p>':''}<div class="grid">${mine.length?mine.map(cardHtml).join(''):'<p class="muted">No work published yet.</p>'}</div>`}`;
   show('profile');bindNav($('view-profile'));
   $('view-profile').querySelectorAll('[data-work]').forEach(el=>el.onclick=()=>openWork(el.dataset.work));
   const d=$('pDiscuss');if(d)d.onclick=()=>openDiscuss(p.id,p.name);
+  const site=$('pSite');if(site)site.onclick=()=>openPortfolioByUsername(p.username);
   const sh=$('pShare');if(sh)sh.onclick=async()=>{const url=profileShareUrl(p.username);
     try{await navigator.clipboard.writeText(url);sh.textContent='Link Copied ✓';}
     catch{prompt('Copy your portfolio link',url);}};
 }
-async function openProfileByUsername(raw){ // shareable ?u=username address (Phase 2A)
-  const u=normalizeUsername(raw);if(!u||usernameProblem(u))return false;
+async function openPortfolioByUsername(raw){ // Phase 2B: personal portfolio website, public ?u=username
+  const u=normalizeUsername(raw);
+  const box=$('view-portfolio');
+  const fail=msg=>{document.body.classList.add('portfolio-mode');box.innerHTML='<div class="pf-hero"><p class="tag">We Are Creators</p><h1>Portfolio not found</h1><p class="muted">'+esc(msg)+'</p><button class="btn primary" data-nav="home">Explore Creators</button></div>';show('portfolio');document.body.classList.add('portfolio-mode');bindNav(box);return false;};
+  if(!u||usernameProblem(u))return fail('This portfolio address is not valid.');
+  let p,mine=[],worksError='';
   try{
-    const {data,error}=await sb.from('public_profiles').select('id').eq('username',u).maybeSingle();
+    const {data,error}=await sb.from('public_profiles').select('*').eq('username',u).maybeSingle();
     if(error)throw error;
-    if(!data){$('feedMsg').textContent='No creator found for @'+u+'.';return false;}
-    await openProfile(data.id);return true;
-  }catch(e){$('feedMsg').textContent='Could not open @'+u+': '+errText(e);return false;}
+    p=data;
+    if(p){const {data:ws,error:we}=await sb.from('public_works').select('*').eq('creator_id',p.id).order('created_at',{ascending:false});
+      if(we)worksError=we.message;else mine=(ws||[]).map(w=>({...w,creator_name:p.name}));}
+  }catch(e){return fail('Could not load this portfolio: '+errText(e));}
+  if(!p)return fail('No creator found for @'+u+'.');
+  document.title=p.name+' — We Are Creators';
+  const own=state.user&&state.user.id===p.id;
+  const cats=['All Work',...new Set(mine.map(w=>w.category).filter(Boolean))];
+  const discussBtn=own?'<button class="btn ghost" data-nav="settings">Edit Profile / Settings</button>'
+    :isClient()?'<button class="btn primary" id="pfDiscuss">Discuss Project</button>'
+    :!state.profile?'<button class="btn primary" id="pfDiscuss">Discuss Project</button>'
+    :'<span class="muted">Project discussions are initiated by client accounts.</span>';
+  box.innerHTML=`
+   <div class="pf-nav"><b>${esc(p.name)}</b><nav><a class="link" href="#pf-work">Work</a><a class="link" href="#pf-about">About</a>${discussBtn}</nav></div>
+   <div class="pf-hero"><p class="tag">@${esc(p.username)}${p.show_city&&p.city?' · '+esc(p.city):''}${p.available?' · ● Available now':''}</p>
+    <h1>${esc(p.name)}</h1>${p.headline?'<p class="pf-head">'+esc(p.headline)+'</p>':''}
+    ${p.about?'<p class="muted">'+esc(p.about)+'</p>':''}
+    <p>${discussBtn} <button class="btn ghost" id="pfShare">Copy Portfolio Link</button></p></div>
+   <div class="pf-sec" id="pf-work"><h2>Selected <em>works</em></h2>
+    ${worksError?'<p class="muted">Could not refresh selected works: '+esc(worksError)+'</p>':''}
+    <div class="chips" id="pfCats">${cats.map((c,i)=>'<button class="chip'+(i===0?' active':'')+'" data-pfcat="'+esc(c)+'">'+esc(c)+'</button>').join('')}</div>
+    <div class="grid" id="pfGrid"></div></div>
+   <div class="pf-sec" id="pf-about"><h2>About</h2>
+    ${p.about?'<p class="muted">'+esc(p.about)+'</p>':'<p class="muted">Creator on We Are Creators.</p>'}
+    <div class="rate">${p.skills?'<div><b>'+esc(p.skills)+'</b><span>Skills</span></div>':''}
+    ${p.languages?'<div><b>'+esc(p.languages)+'</b><span>Languages</span></div>':''}
+    ${p.show_rates&&p.rate?'<div><b>'+esc(p.rate)+'</b><span>Starting rate</span></div>':''}
+    ${p.category?'<div><b>'+esc(p.category)+'</b><span>Category</span></div>':''}</div></div>
+   <div class="pf-foot"><span>Powered by We Are Creators ✦</span><button class="link" data-nav="home">Explore the Hub</button></div>`;
+  document.body.classList.add('portfolio-mode');show('portfolio');document.body.classList.add('portfolio-mode');bindNav(box);
+  const renderWorks=cat=>{const list=cat==='All Work'?mine:mine.filter(w=>w.category===cat);
+    $('pfGrid').innerHTML=list.length?list.map(cardHtml).join(''):'<p class="muted">No work published yet.</p>';
+    $('pfGrid').querySelectorAll('[data-work]').forEach(el=>el.onclick=()=>openWork(el.dataset.work));};
+  renderWorks('All Work');
+  box.querySelectorAll('[data-pfcat]').forEach(el=>el.onclick=()=>{box.querySelectorAll('[data-pfcat]').forEach(c=>c.classList.toggle('active',c===el));renderWorks(el.dataset.pfcat);});
+  box.querySelectorAll('#pfDiscuss').forEach(d=>d.onclick=()=>{
+    if(isClient()){openDiscuss(p.id,p.name);return;}
+    // Guest: Discuss Project is client-only — sign in as Client first.
+    state.role='Client';document.querySelectorAll('.role').forEach(r=>r.classList.toggle('active',r.dataset.role==='Client'));
+    show('signin');$('si-msg').textContent='Sign in with a Client account to discuss a project with '+p.name+'.';});
+  const sh=$('pfShare');if(sh)sh.onclick=async()=>{const url=profileShareUrl(p.username);
+    try{await navigator.clipboard.writeText(url);sh.textContent='Link Copied ✓';}catch{prompt('Copy portfolio link',url);}};
+  return true;
 }
+async function openProfileByUsername(raw){return openPortfolioByUsername(raw);}
 function renderCreators(){
   $('creatorList').innerHTML=(creatorsError?'<p class="muted">'+esc(creatorsError)+'</p>':'')+(state.creators.length?state.creators.map(c=>
    `<button class="card" data-creator="${esc(c.id)}"><div class="info"><div class="tag">${esc(c.category||'Creator')}</div>
