@@ -1482,12 +1482,19 @@ function validFutureDate(v,allowToday){ // strict YYYY-MM-DD, real calendar date
   return allowToday?d>=today:d>today;
 }
 function validAgreementRow(a,e,qid){ // accept RPC must return persisted agreement
+  // Live staging agreements carry signed_at/total_minor/currency and no
+  // accepted_by/accepted_at; the intended schema carries accepted_by/
+  // accepted_at with totals inside snapshot. Accept either shape, but
+  // never a row for another enquiry/quotation/participant.
   const row=Array.isArray(a)?(a.length===1?a[0]:null):a;
-  return !!(row&&typeof row==='object'&&row.id&&row.enquiry_id===e.id
-    &&row.quotation_id===qid&&row.client_id===e.client_id
-    &&row.creator_id===e.creator_id&&row.accepted_by===e.client_id
-    &&row.accepted_at&&row.snapshot&&typeof row.snapshot==='object'
-    &&Number(row.snapshot.total_minor)>0&&row.snapshot.currency)?row:null;
+  if(!row||typeof row!=='object')return null;
+  const snap=(row.snapshot&&typeof row.snapshot==='object')?row.snapshot:{};
+  const total=Number(snap.total_minor!=null?snap.total_minor:row.total_minor);
+  return (row.id&&row.enquiry_id===e.id&&row.quotation_id===qid
+    &&row.client_id===e.client_id&&row.creator_id===e.creator_id
+    &&(row.accepted_by==null||row.accepted_by===e.client_id)
+    &&(row.accepted_at||row.signed_at||row.created_at)
+    &&total>0&&(snap.currency||row.currency))?row:null;
 }
 function fmtMoney(minor,currency){
   const n=Number(minor)||0,whole=Math.floor(n/100),paise=n%100;
@@ -1561,19 +1568,23 @@ function quoteCardHtml(q,e,ctx,hasAgreement,closed){
       +'<button class="btn ghost" data-q-changes="'+esc(q.id)+'">Request Changes</button> '
       +'<button class="btn ghost" data-q-decline="'+esc(q.id)+'">Decline</button></p>'
       +'<p class="muted">Accepting creates the agreement snapshot. No payment is collected in Phase 3.</p>':'')
+    +(q.status==='draft'&&!hasAgreement&&!closed
+      ?'<p class="muted">This quotation is still in draft, so it cannot be accepted yet. '
+       +(ctx.uid===e.creator_id?'Issue a revised quotation below to send it to the client.'
+         :'The creator needs to issue it before you can respond.')+'</p>':'')
     +'</div>';
 }
 function agreementHtml(a,e){
   const snap=a.snapshot||{};
   return '<div class="quote-card agreement-card"><div class="quote-head">'
     +'<b>Agreement accepted \u2713</b><span class="badge">agreed</span></div>'
-    +'<p>'+esc(snap.project_title||e.need)+' · Quotation v'+esc(snap.quotation_version||'')
-    +' · <b>'+esc(fmtMoney(snap.total_minor,snap.currency))+'</b></p>'
+    +'<p>'+esc(snap.project_title||e.need)+' · Quotation v'+esc(snap.quotation_version||snap.version||'')
+    +' · <b>'+esc(fmtMoney(snap.total_minor!=null?snap.total_minor:a.total_minor,snap.currency||a.currency))+'</b></p>'
     +(Array.isArray(snap.line_items)?snap.line_items.map(it=>
       '<div class="quote-line"><span>'+esc(it.description)+'</span><b>'
-      +esc(fmtMoney(it.amount_minor,snap.currency))+'</b></div>').join(''):'')
+      +esc(fmtMoney(it.amount_minor,snap.currency||a.currency))+'</b></div>').join(''):'')
     +quoteTermsHtml(snap)
-    +'<p class="muted">Accepted '+esc(fmtTime(a.accepted_at))
+    +'<p class="muted">Accepted '+esc(fmtTime(a.accepted_at||a.signed_at||a.created_at))
     +' by '+esc(e.client_name)+'. These terms are locked; scope changes need a separately accepted change order. '
     +'No payment has been collected — the project workspace arrives in Phase 3E.</p></div>';
 }
@@ -1659,7 +1670,10 @@ function bindQuotePanel(box,ctx,e){
     quoteOpsInFlight.add(opKey);issue.disabled=true;st.textContent='Issuing…';
     try{
       const {data:rows,error}=await sb.from('quotations').insert({
-        enquiry_id:e.id,creator_id:ictx.uid,version:0,currency:f.currency,
+        // status must be explicit: the DB default is 'draft', and a draft
+        // quotation shows the client no Accept/Request Changes/Decline
+        // buttons at all (canRespond requires 'issued') — silent failure.
+        enquiry_id:e.id,creator_id:ictx.uid,version:0,status:'issued',currency:f.currency,
         line_items:r.items,total_minor:r.total,
         deliverables:f.deliverables.trim()||null,milestones:f.milestones.trim()||null,
         revision_rounds:revisions,deadline:f.deadline||null,
@@ -1677,14 +1691,19 @@ function bindQuotePanel(box,ctx,e){
     finally{quoteOpsInFlight.delete(opKey);
       if(document.contains(issue))issue.disabled=false;}
   };
-  const respond=async(qid,next)=>{
+  const respond=async(qid,next,btn)=>{
     const rctx=captureAuthContext(false);
-    if(!rctx||rctx.uid!==ctx.uid||rctx.uid!==e.client_id||openThreadId!==e.id)return;
+    if(!rctx||rctx.uid!==ctx.uid||rctx.uid!==e.client_id||openThreadId!==e.id){
+      alert('Account changed — quotation action not sent. Please reopen the discussion.');return;}
     if(threadStatus(e)!=='discussing'){
       alert('This discussion is '+threadStatus(e)+' — quotation actions are closed.');return;}
-    const opKey=rctx.uid+':'+e.id;if(quoteOpsInFlight.has(opKey))return;
+    const opKey=rctx.uid+':'+e.id;
+    if(quoteOpsInFlight.has(opKey)){alert('Please wait — your previous quotation action is still being saved.');return;}
     if(next==='accepted'&&!confirm('Accept this quotation? The agreed terms will be locked as your agreement. No payment is collected in Phase 3.'))return;
     quoteOpsInFlight.add(opKey);
+    const btns=[...box.querySelectorAll('[data-q-accept],[data-q-changes],[data-q-decline]')];
+    btns.forEach(b=>b.disabled=true);
+    if(btn)btn.textContent=next==='accepted'?'Accepting…':'Saving…';
     try{
       let error=null;
       if(next==='accepted'){
@@ -1711,11 +1730,15 @@ function bindQuotePanel(box,ctx,e){
       if(error){alert('Quotation: '+error.message);return;}
       openThread(e,{showQuotation:true});
     }catch(err){if(isCurrentAuthContext(rctx))alert('Quotation: '+errText(err));}
-    finally{quoteOpsInFlight.delete(opKey);}
+    finally{quoteOpsInFlight.delete(opKey);
+      btns.forEach(b=>{if(document.contains(b))b.disabled=false;});
+      if(btn&&document.contains(btn))
+        btn.textContent=next==='accepted'?'Accept Quotation'
+          :next==='changes_requested'?'Request Changes':'Decline';}
   };
-  box.querySelectorAll('[data-q-accept]').forEach(el=>el.onclick=()=>respond(el.dataset.qAccept,'accepted'));
-  box.querySelectorAll('[data-q-changes]').forEach(el=>el.onclick=()=>respond(el.dataset.qChanges,'changes_requested'));
-  box.querySelectorAll('[data-q-decline]').forEach(el=>el.onclick=()=>respond(el.dataset.qDecline,'declined'));
+  box.querySelectorAll('[data-q-accept]').forEach(el=>el.onclick=()=>respond(el.dataset.qAccept,'accepted',el));
+  box.querySelectorAll('[data-q-changes]').forEach(el=>el.onclick=()=>respond(el.dataset.qChanges,'changes_requested',el));
+  box.querySelectorAll('[data-q-decline]').forEach(el=>el.onclick=()=>respond(el.dataset.qDecline,'declined',el));
 }
 
 async function openThread(e,opts){
