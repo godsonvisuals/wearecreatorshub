@@ -522,15 +522,21 @@ function fillSettings(){
   }
   $('st-msg').textContent=''; // signed in: clear any stale 'Sign in first.'
   const p=state.profile;
+  // Client-only: hide creator fields (Rate/Available/Show rates); Creator unchanged.
+  const hideCreatorFields=p.role==='Client';
+  ['st-rate','st-available','st-showrates'].forEach(id=>{const el=$(id);const label=el&&el.closest('label');if(label)label.hidden=hideCreatorFields;});
   $('st-name').value=p.name||'';$('st-city').value=p.city||'';$('st-lang').value=p.languages||'';
   $('st-rate').value=p.rate||'';$('st-available').checked=!!p.available;
   $('st-showcity').checked=p.show_city!==false;$('st-showrates').checked=p.show_rates!==false;
 }
 async function saveSettings(){
   if(!requireAuth())return;
+  const client=state.profile&&state.profile.role==='Client';
   const patch={name:$('st-name').value.trim(),city:$('st-city').value.trim(),languages:$('st-lang').value.trim(),
-    rate:$('st-rate').value.trim(),available:$('st-available').checked,
-    show_city:$('st-showcity').checked,show_rates:$('st-showrates').checked};
+    rate:client?(state.profile.rate||''):$('st-rate').value.trim(),
+    available:client?!!state.profile.available:$('st-available').checked,
+    show_city:$('st-showcity').checked,
+    show_rates:client?(state.profile.show_rates!==false):$('st-showrates').checked};
   if(!patch.name){$('st-msg').textContent='Name required.';return}
   $('stBtn').disabled=true;$('st-msg').textContent='Saving…';
   const fields=['name','city','languages','rate','available','show_city','show_rates'];
