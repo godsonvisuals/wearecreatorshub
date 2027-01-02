@@ -1,5 +1,5 @@
 # Database migrations — applied status (staging xeipjbfdqdfwfnjoueur)
-Updated 2027-01-02 ~15:58 IST (Phase 3E QC corrections applied on staging, probes PASS). Production: none of the Phase 2/3 staging
+Updated 2027-01-02 (Phase 3F closure + freeze-guard fix applied on staging, all three probes PASS; staging frontend deploy + GitHub commit + browser UI regression still parent step). Production: none of the Phase 2/3 staging
 migrations applied; production deploy not approved.
 Rule: run FULL files in Supabase SQL Editor, never shortened versions
 (shortened runs caused the Phase 3C/3D schema gaps found in audit).
@@ -137,8 +137,56 @@ Rule: run FULL files in Supabase SQL Editor, never shortened versions
   agreement intact/active and activity history retained.
   Staging frontend deploy + GitHub commit still parent step.
 
-## Prepared, NOT applied
-- None currently for Phase 3E.
+- `2027-01-02-phase3f-closure.sql` — applied 2027-01-02 on staging
+  (full file, "Success", tables/functions/policies/triggers verified)
+  after user approved Phase 3F following 3E QC corrections + UI test.
+  Scope (PDF 03F): client confirms completion only from
+  delivered/all-approved (idempotent), read-only completed record with
+  accepted deliverables; post-agreement cancellation needs written
+  reason + mutual acknowledgment (decline restores prior status);
+  issue/support flag with category/reason/https evidence blocks
+  completion and cancellation acknowledgment while open; private
+  feedback after completion only (never public/ranked);
+  completed/cancelled discussion + workspace read-only in DB
+  (message/delivery/review/note/upload blocked, history + read
+  receipts retained); dashboard active/completed counts from
+  workspace status. No payments, refunds, payouts or settlement;
+  SafeStart stays labelled demo. Checkpoint
+  `checkpoints/pre-phase3f-2027-01-02/`.
+  **Post-apply probes 2027-01-02 FAIL (all three):**
+  `qc/phase3f_closure_probe.py` FAIL at "creator submits first cut"
+  (http=400); `qc/phase3e_workspace_probe.py` FAIL at "creator
+  submits delivery v1" (http=400, code 42703, 'record "new" has no
+  field "event_type"'); `qc/phase3e_qc_corrections_probe.py` FAIL at
+  setup submit, same 42703. Root cause: shared `ws_freeze_guard()`
+  trigger read `new.event_type`, which exists only on
+  workspace_events, so every delivery/review insert errored and 3E
+  submission broke. Earlier checks in the same runs passed (cannot
+  complete before approval 403, feedback before completion blocked,
+  workspace without agreement / outsider / client-submit blocked).
+- `2027-01-02-phase3f-freeze-guard-fix.sql` — applied 2027-01-02 on
+  staging (full file, "Success", triggers verified). Replaces
+  `ws_freeze_guard()` with per-table branching and
+  `to_jsonb(new)->>'event_type'` (null instead of 42703 on
+  delivery/review rows); freeze behaviour otherwise identical.
+  Same correction folded into `2027-01-02-phase3f-closure.sql` so a
+  fresh apply is correct.
+  **Post-fix probe reruns 2027-01-02 (dummy creator.a/client.a/
+  client.b, staging only): all PASS** — `qc/phase3f_closure_probe.py`
+  **65/65 PASS, RESULT PASS** (completion only from delivered,
+  open issue blocks completion + cancellation acknowledgment,
+  completed/cancelled read-only with history/read receipts retained,
+  cancellation reason + mutual acknowledgment, decline restores
+  prior status, private feedback after completion only, agreement
+  untouched/no financial action, outsider/anon isolation,
+  pre-agreement withdraw preserved); `qc/phase3e_workspace_probe.py`
+  **31/31 PASS, RESULT PASS**; `qc/phase3e_qc_corrections_probe.py`
+  **35/35 PASS, RESULT PASS** (delivered/approved/cross-milestone/
+  fake-attachment blocked, real attachment + signed URL + isolation,
+  referenced delete blocked, 25 milestones + long title preserved,
+  messaging/agreement/history preserved). Parent steps remaining:
+  deploy staging frontend (app.js?v=2e8e99e1, style.css?v=c6a0dc11),
+  commit migration/fix/probe/README/frontend, browser UI regression.
 
 ## Superseded
 - `2027-01-01-phase2-final-constraints.sql` — partially superseded by
