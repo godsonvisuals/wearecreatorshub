@@ -1,5 +1,5 @@
 # Database migrations — applied status (staging xeipjbfdqdfwfnjoueur)
-Updated 2027-01-01 ~22:53 IST. Production: none of the Phase 2/3 staging
+Updated 2027-01-02 ~15:35 IST (Phase 3E applied + verified). Production: none of the Phase 2/3 staging
 migrations applied; production deploy not approved.
 Rule: run FULL files in Supabase SQL Editor, never shortened versions
 (shortened runs caused the Phase 3C/3D schema gaps found in audit).
@@ -75,6 +75,30 @@ Rule: run FULL files in Supabase SQL Editor, never shortened versions
   client + creator messaging and recipient read_at preserved;
   agreement still present/active after close attempts.
 
+- `2027-01-02-phase3e-workspace.sql` — applied 2027-01-02 on staging
+  (full file, Supabase SQL Editor). Phase 3E project workspace:
+  tables project_workspaces / workspace_milestones /
+  workspace_deliveries / workspace_reviews / workspace_events;
+  participant SELECT-only RLS, all writes via SECURITY DEFINER RPCs
+  ensure_workspace / submit_delivery / review_delivery /
+  add_workspace_note (role, current-version, revision-round and
+  idempotency enforced in DB). Pre-migration probe was FAIL/BLOCKED
+  (ensure_workspace RPC 404). Post-apply rerun
+  `qc/phase3e_workspace_probe.py` 2027-01-02: **31/31 PASS,
+  RESULT PASS** (dummy creator.a/client.a/client.b, staging only,
+  production untouched). Evidence: workspace blocked without
+  agreement (403) and for outsider; client opens after agreement,
+  idempotent ensure, milestones from agreed plan, revision rounds
+  from agreement; outsider/anon cannot read; client/outsider cannot
+  submit, creator submits v1, duplicate submit idempotent, delivery
+  edit/delete/direct-insert blocked; creator cannot approve own,
+  outsider cannot review, revision needs feedback, stale/double
+  review rejected, v2 submitted, revision beyond included rounds
+  blocked, client approves v2 + final, workspace status delivered,
+  audit timeline retained; post-agreement messaging preserved,
+  withdraw after agreement still blocked, agreement intact/active.
+  No payments; cancellation/closure stays Phase 3F.
+
 ## Superseded
 - `2027-01-01-phase2-final-constraints.sql` — partially superseded by
   audit corrections.
@@ -84,8 +108,7 @@ Rule: run FULL files in Supabase SQL Editor, never shortened versions
 ## Pending
 - Validate profiles CHECKs (NOT VALID) after invalid-row check.
 - Reconcile live staging schema into reproducible production migration.
-- Commit to GitHub repo: `2027-01-01-no-close-after-agreement.sql`,
-  `qc/no_close_after_agreement_probe.py` and this updated README
-  (message-tamper migration + probe committed 2027-01-01 as
-  `63d1dec` / `d50e299`; earlier audit/, db/, qc/ batches also
-  committed 2027-01-01).
+- Commit to GitHub repo: `2027-01-02-phase3e-workspace.sql`,
+  `qc/phase3e_workspace_probe.py`, this updated README, and staging
+  frontend upload. (No-close migration + probe committed 2027-01-01
+  as `d005d57` / `5ff190b`; message-tamper as `63d1dec` / `d50e299`.)
