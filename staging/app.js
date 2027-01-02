@@ -2798,8 +2798,7 @@ function bindWorkspace(box,ctx,e,ws){
       if(st)st.textContent='Account changed — action not taken.';return;}
     // Token of the cancellation request being responded to: a stale
     // response must never be applied over a newer request.
-    const cancelToken=(ws.w.cancellation_requested_by||'')+'|'
-      +(ws.w.cancellation_requested_at||'')+'|'+(ws.w.cancellation_reason||'');
+    const cancelToken=ws.w.cancellation_request_id||null; // immutable DB request id
     if(confirmText&&!await inlineConfirm(anchor,confirmText,confirmLabel))return;
     if(!isCurrentAuthContext(actx)||openThreadId!==e.id){
       if(st)st.textContent='Account changed — action not taken.';return;}
@@ -2818,7 +2817,6 @@ function bindWorkspace(box,ctx,e,ws){
       // Fetch latest enquiry + workspace from Supabase; never reopen stale e.
       // If a newer cancellation request appeared meanwhile, fresh state wins.
       await refreshOpenThread(actx,e);
-      void cancelToken;
     }catch(err){
       if(isCurrentAuthContext(actx)&&openThreadId===e.id&&st)
         st.textContent='Could not save: '+errText(err)+' Your text is kept — try again.';
@@ -2844,13 +2842,13 @@ function bindWorkspace(box,ctx,e,ws){
   const cancelAccept=$('wsCancelAccept');
   if(cancelAccept)cancelAccept.onclick=()=>closureAction('cancel-respond','ws-cancel-status',
     'Acknowledge cancellation? The project becomes a read-only cancelled record. No refund or settlement is performed.',
-    'respond_cancellation',{p_enquiry_id:e.id,p_accept:true,
+    'respond_cancellation',{p_enquiry_id:e.id,p_accept:true,p_request_id:ws.w.cancellation_request_id||null,
       p_note:($('ws-cancel-note')?$('ws-cancel-note').value.trim():'')||null},
     cancelAccept,'Yes, Acknowledge Cancellation');
   const cancelDecline=$('wsCancelDecline');
   if(cancelDecline)cancelDecline.onclick=()=>closureAction('cancel-respond','ws-cancel-status',
     'Decline cancellation and continue the project?',
-    'respond_cancellation',{p_enquiry_id:e.id,p_accept:false,
+    'respond_cancellation',{p_enquiry_id:e.id,p_accept:false,p_request_id:ws.w.cancellation_request_id||null,
       p_note:($('ws-cancel-note')?$('ws-cancel-note').value.trim():'')||null},
     cancelDecline,'Yes, Continue Project');
   const issueBtn=$('wsIssueReport');
