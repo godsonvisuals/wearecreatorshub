@@ -235,6 +235,8 @@ function resetSeo(){const url=location.origin+location.pathname;
 const enquiryOpsInFlight=new Set(); // 'uid:creatorId' — per-account duplicate guard
 const messageOpsInFlight=new Set(); // 'uid:enquiryId'
 let openThreadId=null,threadMessages=[],threadEnquiry=null;
+let threadRefreshGen=0; // stale refresh/closure responses never overwrite newer state
+const closureGenByEnquiry=new Map(); // enquiryId -> latest closure action generation
 let threadHasOlder=false,threadLoadingOlder=false;
 let unreadCounts=new Map(); // enquiryId -> unread count for the CURRENT account only
 let agreedEnquiryIds=new Set(); // enquiryIds with an accepted agreement, CURRENT account only
@@ -1432,8 +1434,40 @@ async function fetchAgreedEnquiryIds(ctx){
   }catch{return null;}
 }
 function syncEnquiryStatusLabel(enquiryId){
+  const fresh=(threadEnquiry&&threadEnquiry.id===enquiryId)?threadEnquiry:null;
   document.querySelectorAll('[data-status-for="'+enquiryId+'"]').forEach(el=>{
-    const st=projectStatusByEnquiry.get(enquiryId);el.textContent=(st==='completed'||st==='cancelled')?st:st==='cancellation_requested'?'cancellation requested':agreedEnquiryIds.has(enquiryId)?'agreed':el.textContent;});
+    const st=projectStatusByEnquiry.get(enquiryId);
+    el.textContent=fresh?displayStatus(fresh)
+      :(st==='completed'||st==='cancelled')?st
+      :st==='cancellation_requested'?'cancellation requested'
+      :agreedEnquiryIds.has(enquiryId)?'agreed'
+      :st?st.replace(/_/g,' '):el.textContent;});
+}
+async function fetchFreshEnquiry(ctx,id){ // never reopen a stale enquiry object
+  const r=await sb.from('enquiries').select('*').eq('id',id).maybeSingle();
+  if(!isCurrentAuthContext(ctx)||openThreadId!==id)return null;
+  if(r.error)throw r.error;
+  return r.data||null;
+}
+function syncProjectSurfaces(ctx,enquiryId){ // list + dashboard follow server state
+  syncEnquiryStatusLabel(enquiryId);
+  const dash=$('view-dashboard');
+  if(dash&&!dash.hidden&&isClient())loadDashboard(); // counts/next actions refetched
+}
+async function refreshOpenThread(ctx,e,opts){ // full server refresh, no page reload
+  const gen=++threadRefreshGen;
+  const fresh=await fetchFreshEnquiry(ctx,e.id);
+  if(!fresh||gen!==threadRefreshGen||!isCurrentAuthContext(ctx)||openThreadId!==e.id)return false;
+  const agreedIds=await fetchAgreedEnquiryIds(ctx); // agreements + workspace statuses
+  if(gen!==threadRefreshGen||!isCurrentAuthContext(ctx)||openThreadId!==e.id)return false;
+  if(agreedIds)agreedEnquiryIds=agreedIds;
+  const counts=await fetchUnreadCounts(ctx);
+  if(gen!==threadRefreshGen||!isCurrentAuthContext(ctx)||openThreadId!==e.id)return false;
+  if(counts){unreadCounts=counts;syncUnreadBadge(e.id);}
+  await openThread(fresh,Object.assign({},opts,{_fresh:true}));
+  if(gen===threadRefreshGen&&isCurrentAuthContext(ctx)&&openThreadId===e.id)
+    syncProjectSurfaces(ctx,e.id);
+  return true;
 }
 async function loadEnquiries(){
   const box=$('enquiryList');
@@ -1740,7 +1774,7 @@ function quotePanelHtml(ctx,e,qdata,closed,showForm){
   else{
     if(qdata.agreement)h+=agreementHtml(qdata.agreement,e);
     h+=(qdata.quotes||[]).map(q=>quoteCardHtml(q,e,ctx,!!qdata.agreement,closed)).join('');
-    if(closed)h+='<p class="muted">This discussion is '+esc(threadStatus(e))+'. Quotation actions are closed.</p>';
+    if(closed)h+='<p class="muted">This project is closed. Quotation actions are unavailable; history is retained.</p>';
     if(!qdata.quotes.length&&!qdata.agreement)
       h+='<p class="muted">No quotation yet. '
         +(ctx.uid===e.creator_id?'Issue one below when the scope is clear.'
@@ -1885,6 +1919,16 @@ async function openThread(e,opts){
   const ctx=captureAuthContext(false);if(!ctx)return;
   if(ctx.uid!==e.client_id&&ctx.uid!==e.creator_id)return; // participants only
   openThreadId=e.id;threadEnquiry=e;threadMessages=[];threadHasOlder=false;
+  if(!(opts&&opts._fresh)){ // closure/other participant may have changed state
+    try{const fresh=await fetchFreshEnquiry(ctx,e.id);
+      if(!fresh)return;e=fresh;threadEnquiry=e;
+      const agreedIds=await fetchAgreedEnquiryIds(ctx);
+      if(!isCurrentAuthContext(ctx)||openThreadId!==e.id)return;
+      if(agreedIds)agreedEnquiryIds=agreedIds;
+    }catch(err){if(isCurrentAuthContext(ctx)&&openThreadId===e.id){
+      const b0=$('threadBox');if(b0)b0.innerHTML='<p class="muted">Could not load discussion: '
+        +esc(errText(err))+'</p>';}return;}
+  }
   document.querySelectorAll('[data-conv]').forEach(el=>
     el.classList.toggle('active',el.dataset.conv===e.id));
   const box=$('threadBox');if(!box)return;
@@ -1900,7 +1944,9 @@ async function openThread(e,opts){
   const setupNeeded=page.setupNeeded,msgs=page.rows;
   threadMessages=msgs;threadHasOlder=page.hasOlder;
   const other=ctx.uid===e.client_id?e.creator_name:e.client_name;
-  const closed=threadStatus(e)!=='discussing';
+  const wsSt=projectStatusByEnquiry.get(e.id);
+  const closed=threadStatus(e)!=='discussing'||wsSt==='completed'||wsSt==='cancelled';
+  const closedLabel=(wsSt==='completed'||wsSt==='cancelled')?wsSt:threadStatus(e);
   const brief=[e.objective?'<p><b>Objective:</b> '+esc(e.objective)+'</p>':'',
     e.deliverables?'<p><b>Deliverables:</b><br>'+esc(e.deliverables).replace(/\n/g,'<br>')+'</p>':'',
     e.reference_url&&/^https:\/\//i.test(e.reference_url)?'<p><b>Reference:</b> <a href="'+esc(e.reference_url)+'" target="_blank" rel="noopener noreferrer">Open link</a></p>':'',
@@ -1929,7 +1975,7 @@ async function openThread(e,opts){
       :msgs.length?msgs.map(m=>bubbleHtml(m,e,ctx)).join('')
       :'<p class="muted">No messages yet. Start the discussion below.</p>')
     +'</div><p class="muted" id="tm-read-note" role="status"></p>'
-    +(closed?'<p class="muted">This discussion is '+esc(threadStatus(e))+'. Messages are read-only.</p>'
+    +(closed?'<p class="muted">This project is '+esc(closedLabel)+'. Messages are read-only.</p>'
       :setupNeeded?''
       :'<div class="chat-composer"><label class="attach-btn" title="Attach brief / file (max 10 MB)">\uD83D\uDCCE'
        +'<input id="tm-file" type="file" hidden accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.mp3,.wav,.txt,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip"></label>'
@@ -1960,24 +2006,20 @@ async function openThread(e,opts){
   const refreshBtn=$('tmRefresh');
   if(refreshBtn)refreshBtn.onclick=async()=>{
     if(!isCurrentAuthContext(ctx)||openThreadId!==e.id)return;
-    saveThreadDraft(ctx,e); // unsent text survives refresh
+    saveThreadDraft(ctx,e); // unsent text survives refresh (restored in composer)
     refreshBtn.disabled=true;refreshBtn.textContent='Refreshing\u2026';
-    try{
-      const page2=await fetchMessagePage(ctx,e,0);
-      if(!page2)return;
-      if(page2.setupNeeded){openThread(e,opts);return;}
-      threadMessages=page2.rows;threadHasOlder=page2.hasOlder;
-      const wrap=$('tmMsgs'); // composer + file selection untouched
-      if(wrap){wrap.innerHTML=threadMessages.length
-        ?threadMessages.map(m=>bubbleHtml(m,e,ctx)).join('')
-        :'<p class="muted">No messages yet. Start the discussion below.</p>';
-        bindAttachButtons(wrap,ctx,e);scrollThreadBottom();}
-      markLoadedRead(ctx,e,threadMessages);
+    try{ // enquiry + workspace + quotations + agreement + messages, all fresh
+      const ok=await refreshOpenThread(ctx,e,opts);
+      if(!ok&&isCurrentAuthContext(ctx)&&openThreadId===e.id){
+        const note=$('tm-read-note');
+        if(note)note.textContent='Refresh was superseded by a newer update.';
+      }
     }catch(err){
       const note=$('tm-read-note');
       if(note&&isCurrentAuthContext(ctx)&&openThreadId===e.id)
         note.textContent='Refresh failed: '+errText(err)+' Your unsent message is kept.';
-    }finally{if(document.contains(refreshBtn)){refreshBtn.disabled=false;refreshBtn.textContent='\u21BB Refresh';}}
+      if(document.contains(refreshBtn)){refreshBtn.disabled=false;refreshBtn.textContent='\u21BB Refresh';}
+    }
   };
   const quoteSave=$('tmQuoteSave');
   if(quoteSave)quoteSave.onclick=async()=>{
@@ -2521,7 +2563,7 @@ function closureHtml(ctx,e,ws){
       +' to acknowledge or decline. You cannot acknowledge your own request.</p>';
     else h+=(openIssues.length?'<p class="muted">An open project issue must be resolved or withdrawn before cancellation can be acknowledged.</p>':'')
       +'<label>Response note (optional)<textarea id="ws-cancel-note" maxlength="2000"></textarea></label>'
-      +'<p><button class="btn primary" id="wsCancelAccept" type="button">Acknowledge Cancellation</button> '
+      +'<p><button class="btn primary" id="wsCancelAccept" type="button"'+(openIssues.length?' disabled title="Resolve the open project issue first"':'')+'>Acknowledge Cancellation</button> '
       +'<button class="btn ghost" id="wsCancelDecline" type="button">Decline — Continue Project</button></p>'
       +'<p id="ws-cancel-status" role="status"></p>';
     h+='</div>';
@@ -2531,7 +2573,7 @@ function closureHtml(ctx,e,ws){
         +'<p class="muted">All agreed milestones are approved. Confirm completion to close '
         +'this project into a read-only record.</p>'
         +'<label>Completion note (optional)<textarea id="ws-complete-note" maxlength="2000" placeholder="e.g. Final files received, thank you"></textarea></label>'
-        +'<p><button class="btn primary" id="wsComplete" type="button">Confirm Project Completion</button></p>'
+        +'<p><button class="btn primary" id="wsComplete" type="button"'+(openIssues.length?' disabled title="Resolve the open project issue first"':'')+'>Confirm Project Completion</button></p>'
         +'<p id="ws-complete-status" role="status"></p>';
     else h+='<p class="muted">All agreed milestones are approved. Waiting for '
       +esc(e.client_name)+' to confirm project completion.</p>';
@@ -2553,13 +2595,14 @@ function closureHtml(ctx,e,ws){
       +(i.status!=='open'?' · '+esc(i.status)+' by '+esc(nameOf(i.resolved_by))+' · '
         +esc(fmtTime(i.resolved_at))+(i.resolution_note?' — '+esc(i.resolution_note):''):'')
       +'</p>'
-      +(i.status==='open'
+      +(i.status==='open'&&w.status!=='completed'&&w.status!=='cancelled'
         ?'<label>Resolution note (optional)<input id="ws-issue-note-'+esc(i.id)+'" maxlength="2000"></label><p>'
          +(i.reported_by===ctx.uid
            ?'<button class="btn ghost" data-issue-withdraw="'+esc(i.id)+'" type="button">Withdraw Report</button>'
            :'<button class="btn ghost" data-issue-resolve="'+esc(i.id)+'" type="button">Mark Resolved</button>')
          +'</p><p id="ws-issue-status-'+esc(i.id)+'" role="status"></p>':'')
       +'</div>').join('');
+  if(w.status!=='completed'&&w.status!=='cancelled')
   h+='<details class="chat-quote"><summary>Report a project issue</summary>'
     +'<p class="muted">Records the reason for both participants and pauses completion / '
     +'cancellation acknowledgment while open. No automatic refund or settlement is performed.</p>'
@@ -2666,7 +2709,7 @@ function workspaceHtml(ctx,e,ws){
 }
 function bindWorkspace(box,ctx,e,ws){
   bindAttachButtons(box,ctx,e);
-  const reload=()=>{if(isCurrentAuthContext(ctx)&&openThreadId===e.id)openThread(e);};
+  const reload=()=>{if(isCurrentAuthContext(ctx)&&openThreadId===e.id)refreshOpenThread(ctx,e).catch(()=>openThread(e));};
   const review=async(decision)=>{
     const rctx=captureAuthContext(false);
     if(!rctx||rctx.uid!==ctx.uid||rctx.uid!==e.client_id||openThreadId!==e.id)return;
@@ -2753,20 +2796,33 @@ function bindWorkspace(box,ctx,e,ws){
     const actx=captureAuthContext(false),st=statusId?$(statusId):null;
     if(!actx||actx.uid!==ctx.uid||openThreadId!==e.id){
       if(st)st.textContent='Account changed — action not taken.';return;}
+    // Token of the cancellation request being responded to: a stale
+    // response must never be applied over a newer request.
+    const cancelToken=(ws.w.cancellation_requested_by||'')+'|'
+      +(ws.w.cancellation_requested_at||'')+'|'+(ws.w.cancellation_reason||'');
     if(confirmText&&!await inlineConfirm(anchor,confirmText,confirmLabel))return;
     if(!isCurrentAuthContext(actx)||openThreadId!==e.id){
       if(st)st.textContent='Account changed — action not taken.';return;}
     const opKey=key+':'+actx.uid+':'+e.id;
-    if(wsOpsInFlight.has(opKey))return;
+    if(wsOpsInFlight.has(opKey))return; // repeated clicks: one RPC only
+    const gen=(closureGenByEnquiry.get(e.id)||0)+1;
+    closureGenByEnquiry.set(e.id,gen);
     wsOpsInFlight.add(opKey);if(st)st.textContent='Saving…';
+    if(anchor)anchor.disabled=true;
     try{
       const r=await sb.rpc(rpcName,args);
       if(!isCurrentAuthContext(actx)||openThreadId!==e.id)return;
-      if(r.error){if(st)st.textContent='Could not save: '+errText(r.error)+' Your text is kept — try again.';return;}
-      reload();
+      if(r.error){if(st)st.textContent='Could not save: '+errText(r.error)+' Your text is kept — try again.';
+        if(anchor&&document.contains(anchor))anchor.disabled=false;return;}
+      if(gen!==closureGenByEnquiry.get(e.id))return; // newer action owns the UI
+      // Fetch latest enquiry + workspace from Supabase; never reopen stale e.
+      // If a newer cancellation request appeared meanwhile, fresh state wins.
+      await refreshOpenThread(actx,e);
+      void cancelToken;
     }catch(err){
       if(isCurrentAuthContext(actx)&&openThreadId===e.id&&st)
         st.textContent='Could not save: '+errText(err)+' Your text is kept — try again.';
+      if(anchor&&document.contains(anchor))anchor.disabled=false;
     }finally{wsOpsInFlight.delete(opKey);}
   };
   const completeBtn=$('wsComplete');
