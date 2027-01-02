@@ -161,6 +161,7 @@ let openThreadId=null,threadMessages=[],threadEnquiry=null;
 let threadHasOlder=false,threadLoadingOlder=false;
 let unreadCounts=new Map(); // enquiryId -> unread count for the CURRENT account only
 let agreedEnquiryIds=new Set(); // enquiryIds with an accepted agreement, CURRENT account only
+let projectStatusByEnquiry=new Map(); // enquiryId -> workspace status, CURRENT account only
 let pendingMessage=null; // {key,uid,enquiryId,clientMsgId,path,uploaded} — genuine idempotent retry
 const THREAD_PAGE=50;
 let publishInFlight=false;
@@ -200,7 +201,7 @@ function clearPrivateClientDom(){ // ALL private content dies on logout/account 
   // dashboard, shortlist, enquiry list, open thread and the discuss/brief form.
   openThreadId=null;threadMessages=[];threadEnquiry=null;
   threadHasOlder=false;threadLoadingOlder=false;
-  unreadCounts=new Map();agreedEnquiryIds=new Set();sentEnquiryKeys.clear();
+  unreadCounts=new Map();agreedEnquiryIds=new Set();projectStatusByEnquiry=new Map();sentEnquiryKeys.clear();
   if(pendingMessage&&pendingMessage.uploaded&&pendingMessage.path)
     queueOrphanUpload(pendingMessage.uid,pendingMessage.path);
   pendingMessage=null;pendingDelivery=null;
@@ -1060,7 +1061,11 @@ async function toggleSaved(creatorId){
     alert('Saved creators: '+errText(e));return false;
   }finally{savedOpsInFlight.delete(opKey);}
 }
-function enquiryNextAction(e,hasIssuedQuote,hasAgreement){
+function enquiryNextAction(e,hasIssuedQuote,hasAgreement,wsStatus){
+  if(wsStatus==='completed')return 'View the completed project record';
+  if(wsStatus==='cancelled')return 'View the cancelled project record';
+  if(wsStatus==='cancellation_requested')return 'Cancellation awaiting mutual acknowledgment in the workspace';
+  if(wsStatus==='delivered')return 'Confirm project completion in the workspace';
   if(hasAgreement)return 'Open the project workspace — milestones, delivery and review';
   if(hasIssuedQuote)return 'Review and accept the quotation in Project Enquiries';
   if(e.quotation)return 'Review the quotation in Project Enquiries';
@@ -1153,7 +1158,11 @@ async function loadDashboard(){
   const awaiting=enquiries.filter(e=>!agreedEnquiryIds.has(e.id)&&!e.reply&&!e.quotation).length;
   const quoted=enquiries.filter(e=>!agreedEnquiryIds.has(e.id)&&(issuedQuoteFor.has(e.id)||e.quotation)).length;
   const openDiscussions=enquiries.filter(e=>displayStatus(e)==='discussing').length;
-  const activeProjects=enquiries.filter(e=>agreedEnquiryIds.has(e.id)).length;
+  const wsStatusOf=e=>projectStatusByEnquiry.get(e.id)||'';
+  const activeProjects=enquiries.filter(e=>agreedEnquiryIds.has(e.id)
+    &&!['completed','cancelled'].includes(wsStatusOf(e))).length;
+  const completedProjects=enquiries.filter(e=>wsStatusOf(e)==='completed').length;
+  const agreedProjects=enquiries.filter(e=>agreedEnquiryIds.has(e.id)).length;
   const {active}=savedCreatorRows();
   const metric=(n,label)=>'<div><b>'+n+'</b><span>'+label+'</span></div>';
   box.innerHTML='<p class="muted">Welcome, '+esc(ctx.company||ctx.name)
@@ -1163,7 +1172,7 @@ async function loadDashboard(){
     +metric(awaiting,'Awaiting creator reply')
     +metric(quoted,'Quotations received')
     +metric(state.savedError?'—':active.length,'Saved creators')
-    +metric(activeProjects,'Active projects')+metric(0,'Completed projects')
+    +metric(activeProjects,'Active projects')+metric(completedProjects,'Completed projects')
     +'</div>'
     +'<p><button class="btn primary" data-nav="creators">Discover Creators</button> '
     +'<button class="btn ghost" data-nav="saved">Saved Creators</button> '
@@ -1173,18 +1182,21 @@ async function loadDashboard(){
     +(enquiries.length?enquiries.map(e=>'<div class="msg"><b>'+esc(e.need)+'</b> '
        +'<span class="badge" data-unread-for="'+esc(e.id)+'" '+(unreadCounts.get(e.id)?'':'hidden')+'>'+(unreadCounts.get(e.id)||0)+' unread</span> '
        +'<span class="muted">with '+esc(e.creator_name)+' · '+esc(e.budget)+' · '+esc(e.timeline)+' · '+esc(displayStatus(e))+'</span>'
-       +'<p class="muted">Next action: '+esc(enquiryNextAction(e,issuedQuoteFor.has(e.id),agreedEnquiryIds.has(e.id)))+'</p>'
+       +'<p class="muted">Next action: '+esc(enquiryNextAction(e,issuedQuoteFor.has(e.id),agreedEnquiryIds.has(e.id),projectStatusByEnquiry.get(e.id)))+'</p>'
        +(e.quotation?'<p>Quotation: '+esc(e.quotation)+'</p>':e.reply?'<p>Reply: '+esc(e.reply)+'</p>':'')
        +'</div>').join('')
       :'<p class="muted">No project discussions yet. Discover a creator and choose Discuss Project to start one.</p>')
     +'<h3>Active &amp; completed projects</h3>'
-    +(activeProjects
-      ?'<p class="muted">'+activeProjects+' active project'+(activeProjects===1?'':'s')
+    +(agreedProjects
+      ?'<p class="muted">'+activeProjects+' active · '+completedProjects+' completed project'
+       +(agreedProjects===1?'':'s')
        +' in the project workspace. No payment has been taken in Phase 3.</p>'
-       +enquiries.filter(e=>agreedEnquiryIds.has(e.id)).map(e=>
-         '<div class="msg"><b>'+esc(e.need)+'</b> <span class="muted">with '
-         +esc(e.creator_name)+' · agreed</span><p><button class="btn primary" data-open-workspace="'
-         +esc(e.id)+'">Open Workspace</button></p></div>').join('')
+       +enquiries.filter(e=>agreedEnquiryIds.has(e.id)).map(e=>{
+         const st=projectStatusByEnquiry.get(e.id)||'agreed';
+         const terminal=st==='completed'||st==='cancelled';
+         return '<div class="msg"><b>'+esc(e.need)+'</b> <span class="muted">with '
+         +esc(e.creator_name)+' · '+esc(st.replace(/_/g,' '))+'</span><p><button class="btn primary" data-open-workspace="'
+         +esc(e.id)+'">'+(terminal?'View Record':'Open Workspace')+'</button></p></div>';}).join('')
       :'<p class="muted">No projects yet. Accept a creator quotation in Project Enquiries to create your agreement and open the project workspace. No payment is taken in Phase 3.</p>')
     +'<h3>Saved creators</h3>'+savedListHtml();
   bindNav(box);bindSavedList(box,loadDashboard);
@@ -1323,18 +1335,28 @@ const threadStatus=e=>e.discussion_status||'discussing';
 // Agreement acceptance does not change enquiries.discussion_status (it stays
 // 'discussing'), so the UI must derive 'agreed' from the agreements table —
 // otherwise an agreed project still reads 'discussing' in list/header/dashboard.
-function displayStatus(e){return agreedEnquiryIds.has(e.id)?'agreed':threadStatus(e);}
+function displayStatus(e){
+  const st=projectStatusByEnquiry.get(e.id);
+  if(st==='completed'||st==='cancelled')return st;
+  if(st==='cancellation_requested')return 'cancellation requested';
+  if(threadStatus(e)==='completed'||threadStatus(e)==='cancelled')return threadStatus(e);
+  return agreedEnquiryIds.has(e.id)?'agreed':threadStatus(e);
+}
 async function fetchAgreedEnquiryIds(ctx){
   try{
     const r=await sb.from('agreements').select('enquiry_id');
     if(!isCurrentAuthContext(ctx))return null;
     if(r.error)return null; // pre-migration: keep prior state, never fake 'agreed'
+    try{const wr=await sb.from('project_workspaces').select('enquiry_id,status');
+      if(isCurrentAuthContext(ctx)&&!wr.error)
+        projectStatusByEnquiry=new Map((wr.data||[]).map(x=>[x.enquiry_id,x.status]));
+    }catch{}
     return new Set((r.data||[]).map(x=>x.enquiry_id));
   }catch{return null;}
 }
 function syncEnquiryStatusLabel(enquiryId){
   document.querySelectorAll('[data-status-for="'+enquiryId+'"]').forEach(el=>{
-    el.textContent=agreedEnquiryIds.has(enquiryId)?'agreed':el.textContent;});
+    const st=projectStatusByEnquiry.get(enquiryId);el.textContent=(st==='completed'||st==='cancelled')?st:st==='cancellation_requested'?'cancellation requested':agreedEnquiryIds.has(enquiryId)?'agreed':el.textContent;});
 }
 async function loadEnquiries(){
   const box=$('enquiryList');
@@ -2301,32 +2323,46 @@ async function sendFeedback(){
   $('fbBtn').disabled=false;
 }
 
-/* ===== Phase 3E project workspace =====
+/* ===== Phase 3E/3F project workspace + closure =====
    One private workspace per accepted agreement. All writes go through
    database RPCs (ensure_workspace / submit_delivery / review_delivery /
-   add_workspace_note) that enforce participant, role, current-version
-   and revision-round rules server-side; this UI only presents them.
-   No payment, escrow or payout happens here; SafeStart stays a demo.
-   Cancellation/closure is Phase 3F. */
+   add_workspace_note / complete_project / request_cancellation /
+   respond_cancellation / report_project_issue / resolve_project_issue /
+   submit_project_feedback) that enforce participant, role, state and
+   revision-round rules server-side; this UI only presents them.
+   Completion needs client confirmation after final approval;
+   cancellation needs a reason + mutual acknowledgment; completed and
+   cancelled projects are read-only history. No payment, refund,
+   escrow or payout happens here; SafeStart stays a demo. */
 const wsOpsInFlight=new Set();
 let pendingDelivery=null; // idempotent submit retry, per account+enquiry
 const WS_STATUS={in_progress:'In progress',in_review:'In review',
   revision_requested:'Revision requested',delivered:'Delivered — all milestones approved',
-  not_started:'Not started',approved:'Approved',superseded:'Superseded by a newer version'};
+  cancellation_requested:'Cancellation requested',completed:'Completed',cancelled:'Cancelled',
+  not_started:'Not started',approved:'Approved',superseded:'Superseded by a newer version',
+  open:'Open',resolved:'Resolved',withdrawn:'Withdrawn'};
 async function fetchWorkspace(ctx,e){
   const wr=await sb.rpc('ensure_workspace',{p_enquiry_id:e.id});
   if(!isCurrentAuthContext(ctx)||openThreadId!==e.id)return null;
   if(wr.error)throw wr.error;
   const w=Array.isArray(wr.data)?wr.data[0]:wr.data;
   if(!w||!w.id)throw new Error('Workspace could not be opened.');
-  const [ms,ds,ev]=await Promise.all([
+  const [ms,ds,ev,iss,fb]=await Promise.all([
     sb.from('workspace_milestones').select('*').eq('workspace_id',w.id).order('position'),
     sb.from('workspace_deliveries').select('*').eq('workspace_id',w.id).order('version',{ascending:false}),
-    sb.from('workspace_events').select('*').eq('workspace_id',w.id).order('created_at',{ascending:false}).limit(50)]);
+    sb.from('workspace_events').select('*').eq('workspace_id',w.id).order('created_at',{ascending:false}).limit(50),
+    sb.from('project_issues').select('*').eq('workspace_id',w.id).order('created_at',{ascending:false}),
+    sb.from('project_feedback').select('*').eq('workspace_id',w.id).order('created_at')]);
   if(!isCurrentAuthContext(ctx)||openThreadId!==e.id)return null;
   const bad=ms.error||ds.error||ev.error;
   if(bad)throw bad;
-  return {w,milestones:ms.data||[],deliveries:ds.data||[],events:ev.data||[]};
+  const setupNeeded=!!((iss.error&&/project_issues|relation|schema cache/i.test(iss.error.message||''))
+    ||(fb.error&&/project_feedback|relation|schema cache/i.test(fb.error.message||'')));
+  if((iss.error&&!setupNeeded)||(fb.error&&!setupNeeded))throw iss.error||fb.error;
+  projectStatusByEnquiry.set(e.id,w.status);
+  return {w,milestones:ms.data||[],deliveries:ds.data||[],events:ev.data||[],
+    issues:setupNeeded?[]:(iss.data||[]),feedback:setupNeeded?[]:(fb.data||[]),
+    closureSetupNeeded:setupNeeded};
 }
 function wsEventText(ev,e){
   const d=ev.detail||{};
@@ -2336,9 +2372,128 @@ function wsEventText(ev,e){
     delivery_submitted:'submitted delivery v'+(d.version||'')+(d.title?' — '+d.title:''),
     delivery_approved:'approved delivery v'+(d.version||''),
     revision_requested:'requested a revision on v'+(d.version||'')+(d.note?' — '+d.note:''),
-    status_note:'status note — '+(d.note||'')};
+    status_note:'status note — '+(d.note||''),
+    project_completed:'confirmed project completion'+(d.note?' — '+d.note:''),
+    cancellation_requested:'requested cancellation — '+(d.reason||''),
+    cancellation_accepted:'acknowledged cancellation'+(d.note?' — '+d.note:''),
+    cancellation_declined:'declined cancellation; project continues'+(d.note?' — '+d.note:''),
+    issue_reported:'reported a project issue ('+(d.category||'other')+') — '+(d.reason||''),
+    issue_resolved:'marked a project issue resolved'+(d.note?' — '+d.note:''),
+    issue_withdrawn:'withdrew a project issue report',
+    feedback_submitted:'left private project feedback',
+    milestones_restored:'agreed milestones restored in full'};
   return who+' '+(map[ev.event_type]||ev.event_type.replace(/_/g,' '));
 }
+
+function closureHtml(ctx,e,ws){
+  const {w,deliveries,issues,feedback}=ws;
+  const isCreator=ctx.uid===e.creator_id,isClient=ctx.uid===e.client_id;
+  const nameOf=id=>id===e.client_id?e.client_name:id===e.creator_id?e.creator_name:'Participant';
+  const openIssues=(issues||[]).filter(i=>i.status==='open');
+  let h='<h4>Project closure</h4>'
+    +'<p class="muted">SafeStart remains a demonstration — no payment, refund or payout is '
+    +'collected, released or settled here.</p>';
+  if(ws.closureSetupNeeded)
+    return h+'<p class="muted">Closure tools are being set up. Messaging and delivery history above are saved; please check back shortly.</p>';
+  if(w.status==='completed'){
+    const accepted=deliveries.filter(d=>d.status==='approved');
+    h+='<div class="quote-card ws-closure"><div class="quote-head"><b>Project completed ✓</b>'
+      +'<span class="badge">completed</span></div>'
+      +'<p class="muted">Confirmed by '+esc(nameOf(w.completed_by))+' · '
+      +esc(fmtTime(w.completed_at))+'. This record is read-only; agreement, deliveries, '
+      +'messages and activity history are retained for both participants.</p>'
+      +(w.completion_note?'<p>'+esc(w.completion_note).replace(/\n/g,'<br>')+'</p>':'')
+      +(accepted.length?'<p><b>Accepted deliverables</b></p><ul class="ws-events">'
+        +accepted.map(d=>'<li>v'+esc(d.version)+' — '+esc(d.title)
+          +' <span class="muted">· approved</span></li>').join('')+'</ul>':'')
+      +'</div>';
+    const mine=(feedback||[]).find(f=>f.author_id===ctx.uid);
+    if((feedback||[]).length)
+      h+='<h4>Private feedback</h4>'+feedback.map(f=>'<div class="msg"><b>'
+        +esc(nameOf(f.author_id))+'</b><p>'+esc(f.feedback).replace(/\n/g,'<br>')
+        +'</p><p class="muted">'+esc(fmtTime(f.updated_at||f.created_at))
+        +' · private to this project, never published or ranked</p></div>').join('');
+    h+='<label>'+(mine?'Update your private feedback':'Leave private feedback (optional)')
+      +'<textarea id="ws-feedback" maxlength="2000" placeholder="How did this project go?">'
+      +esc(mine?mine.feedback:'')+'</textarea></label>'
+      +'<p><button class="btn ghost" id="wsFeedbackBtn" type="button">Save Private Feedback</button></p>'
+      +'<p id="ws-feedback-status" role="status"></p>';
+  }else if(w.status==='cancelled'){
+    h+='<div class="quote-card ws-closure"><div class="quote-head"><b>Project cancelled</b>'
+      +'<span class="badge">cancelled</span></div>'
+      +'<p class="muted">Requested by '+esc(nameOf(w.cancellation_requested_by))+' · '
+      +esc(fmtTime(w.cancellation_requested_at))+'<br>Reason: '
+      +esc(w.cancellation_reason||'')+'<br>Acknowledged by '
+      +esc(nameOf(w.cancellation_responded_by))+' · '+esc(fmtTime(w.cancelled_at))
+      +(w.cancellation_response_note?'<br>Response: '+esc(w.cancellation_response_note):'')
+      +'</p><p class="muted">This record is read-only. Agreed history is retained; '
+      +'no refund or settlement is performed in Phase 3.</p></div>';
+  }else if(w.status==='cancellation_requested'){
+    const mine=w.cancellation_requested_by===ctx.uid;
+    h+='<div class="quote-card ws-closure"><div class="quote-head"><b>Cancellation requested</b>'
+      +'<span class="badge">awaiting acknowledgment</span></div>'
+      +'<p>'+esc(nameOf(w.cancellation_requested_by))+' requested cancellation · '
+      +esc(fmtTime(w.cancellation_requested_at))+'</p>'
+      +'<p><b>Reason:</b> '+esc(w.cancellation_reason||'')+'</p>'
+      +'<p class="muted">Delivery submission and review are paused while this is pending; '
+      +'messaging stays open so you can talk it through. Cancellation takes effect only '
+      +'with mutual acknowledgment.</p>';
+    if(mine)h+='<p class="muted">Waiting for '+esc(isCreator?e.client_name:e.creator_name)
+      +' to acknowledge or decline. You cannot acknowledge your own request.</p>';
+    else h+=(openIssues.length?'<p class="muted">An open project issue must be resolved or withdrawn before cancellation can be acknowledged.</p>':'')
+      +'<label>Response note (optional)<textarea id="ws-cancel-note" maxlength="2000"></textarea></label>'
+      +'<p><button class="btn primary" id="wsCancelAccept" type="button">Acknowledge Cancellation</button> '
+      +'<button class="btn ghost" id="wsCancelDecline" type="button">Decline — Continue Project</button></p>'
+      +'<p id="ws-cancel-status" role="status"></p>';
+    h+='</div>';
+  }else if(w.status==='delivered'){
+    if(isClient)
+      h+=(openIssues.length?'<p class="muted">An open project issue must be resolved or withdrawn before completion.</p>':'')
+        +'<p class="muted">All agreed milestones are approved. Confirm completion to close '
+        +'this project into a read-only record.</p>'
+        +'<label>Completion note (optional)<textarea id="ws-complete-note" maxlength="2000" placeholder="e.g. Final files received, thank you"></textarea></label>'
+        +'<p><button class="btn primary" id="wsComplete" type="button">Confirm Project Completion</button></p>'
+        +'<p id="ws-complete-status" role="status"></p>';
+    else h+='<p class="muted">All agreed milestones are approved. Waiting for '
+      +esc(e.client_name)+' to confirm project completion.</p>';
+  }else{
+    h+='<details class="chat-quote"><summary>Request cancellation</summary>'
+      +'<p class="muted">After agreement, cancellation needs a written reason and mutual '
+      +'acknowledgment from the other participant. Agreed history is never deleted.</p>'
+      +'<label>Cancellation reason<textarea id="ws-cancel-reason" maxlength="2000" placeholder="Why should this project be cancelled?"></textarea></label>'
+      +'<p><button class="btn ghost" id="wsCancelRequest" type="button">Request Cancellation</button></p>'
+      +'<p id="ws-cancel-status" role="status"></p></details>';
+  }
+  if((issues||[]).length)
+    h+='<h4>Project issues</h4>'+issues.map(i=>'<div class="msg"><b>'
+      +esc(i.category)+' issue</b> <span class="badge">'+esc(WS_STATUS[i.status]||i.status)+'</span>'
+      +'<p>'+esc(i.reason).replace(/\n/g,'<br>')+'</p>'
+      +'<p class="muted">Reported by '+esc(nameOf(i.reported_by))+' · '+esc(fmtTime(i.created_at))
+      +(i.evidence_url&&/^https:\/\//i.test(i.evidence_url)
+        ?' · <a href="'+esc(i.evidence_url)+'" target="_blank" rel="noopener noreferrer">Evidence link</a>':'')
+      +(i.status!=='open'?' · '+esc(i.status)+' by '+esc(nameOf(i.resolved_by))+' · '
+        +esc(fmtTime(i.resolved_at))+(i.resolution_note?' — '+esc(i.resolution_note):''):'')
+      +'</p>'
+      +(i.status==='open'
+        ?'<label>Resolution note (optional)<input id="ws-issue-note-'+esc(i.id)+'" maxlength="2000"></label><p>'
+         +(i.reported_by===ctx.uid
+           ?'<button class="btn ghost" data-issue-withdraw="'+esc(i.id)+'" type="button">Withdraw Report</button>'
+           :'<button class="btn ghost" data-issue-resolve="'+esc(i.id)+'" type="button">Mark Resolved</button>')
+         +'</p><p id="ws-issue-status-'+esc(i.id)+'" role="status"></p>':'')
+      +'</div>').join('');
+  h+='<details class="chat-quote"><summary>Report a project issue</summary>'
+    +'<p class="muted">Records the reason for both participants and pauses completion / '
+    +'cancellation acknowledgment while open. No automatic refund or settlement is performed.</p>'
+    +'<label>Category<select id="ws-issue-category">'
+    +['delivery','quality','communication','scope','other'].map(c=>'<option>'+c+'</option>').join('')
+    +'</select></label>'
+    +'<label>Reason<textarea id="ws-issue-reason" maxlength="2000" placeholder="What happened?"></textarea></label>'
+    +'<label>Evidence link (optional, https)<input id="ws-issue-evidence" maxlength="1000" placeholder="https://…"></label>'
+    +'<p><button class="btn ghost" id="wsIssueReport" type="button">Report Issue</button></p>'
+    +'<p id="ws-issue-status" role="status"></p></details>';
+  return h;
+}
+
 function workspaceHtml(ctx,e,ws){
   const {w,milestones,deliveries,events}=ws;
   const approved=milestones.filter(m=>m.status==='approved').length;
@@ -2374,7 +2529,7 @@ function workspaceHtml(ctx,e,ws){
   }else h+='<p class="muted">No delivery submitted yet. '
     +(isCreator?'Submit the first version below when it is ready for review.'
       :'The creator will submit the first version here.')+'</p>';
-  if(isClient&&latest&&latest.status==='in_review'){
+  if(isClient&&w.status==='in_review'&&latest&&latest.status==='in_review'){
     h+='<h4>Review v'+esc(latest.version)+'</h4>'
       +'<p class="muted">Approve this exact version, or request a revision with written feedback. '
       +revLeft+' included revision round'+(revLeft===1?'':'s')+' remaining.</p>'
@@ -2385,9 +2540,15 @@ function workspaceHtml(ctx,e,ws){
   }
   const pending=deliveries.find(d=>d.status==='in_review')||null;
   const openMilestones=milestones.filter(m=>m.status!=='approved');
-  if(isCreator&&w.status==='delivered'){
+  if(w.status==='completed'||w.status==='cancelled'){
+    h+='<p class="muted">This project is '+esc(w.status)+' and read-only. '
+      +'Delivery versions, agreement and activity history remain available below.</p>';
+  }else if(w.status==='cancellation_requested'){
+    h+='<p class="muted">Delivery submission and review are paused while cancellation '
+      +'awaits mutual acknowledgment. Messaging stays open.</p>';
+  }else if(isCreator&&w.status==='delivered'){
     h+='<h4>Project delivered</h4><p class="muted">All milestones are approved, so no new delivery versions can be submitted. '
-      +'Messaging stays open; project completion and closure arrive in the next phase.</p>';
+      +'Waiting for the client to confirm completion below.</p>';
   }else if(isCreator&&!openMilestones.length){
     h+='<p class="muted">Every milestone is approved — there is nothing left to submit.</p>';
   }else if(isCreator){
@@ -2413,7 +2574,8 @@ function workspaceHtml(ctx,e,ws){
       +'<p><button class="btn primary" id="wsSubmit" type="button">Submit Delivery</button></p>'
       +'<p id="ws-submit-status" role="status"></p>';
   }
-  if(isCreator){
+  h+=closureHtml(ctx,e,ws);
+  if(isCreator&&!['completed','cancelled','cancellation_requested'].includes(w.status)){
     h+='<h4>Status note</h4><label>Progress update for the client<textarea id="ws-status-note" maxlength="2000"></textarea></label>'
       +'<p><button class="btn ghost" id="wsNoteBtn" type="button">Add Status Note</button></p>'
       +'<p id="ws-note-status" role="status"></p>';
@@ -2505,6 +2667,83 @@ function bindWorkspace(box,ctx,e,ws){
           +' Your form is kept — try again.';
     }finally{wsOpsInFlight.delete(opKey);submit.disabled=false;}
   };
+
+  // Phase 3F closure actions: DB RPCs enforce role/state; confirm first
+  // for terminal transitions; form text kept on failure.
+  const closureAction=async(key,statusId,confirmText,rpcName,args)=>{
+    const actx=captureAuthContext(false),st=statusId?$(statusId):null;
+    if(!actx||actx.uid!==ctx.uid||openThreadId!==e.id){
+      if(st)st.textContent='Account changed — action not taken.';return;}
+    if(confirmText&&!confirm(confirmText))return;
+    const opKey=key+':'+actx.uid+':'+e.id;
+    if(wsOpsInFlight.has(opKey))return;
+    wsOpsInFlight.add(opKey);if(st)st.textContent='Saving…';
+    try{
+      const r=await sb.rpc(rpcName,args);
+      if(!isCurrentAuthContext(actx)||openThreadId!==e.id)return;
+      if(r.error){if(st)st.textContent='Could not save: '+errText(r.error)+' Your text is kept — try again.';return;}
+      reload();
+    }catch(err){
+      if(isCurrentAuthContext(actx)&&openThreadId===e.id&&st)
+        st.textContent='Could not save: '+errText(err)+' Your text is kept — try again.';
+    }finally{wsOpsInFlight.delete(opKey);}
+  };
+  const completeBtn=$('wsComplete');
+  if(completeBtn)completeBtn.onclick=()=>closureAction('complete','ws-complete-status',
+    'Confirm project completion? The project becomes a read-only record for both participants. No payment is collected or released.',
+    'complete_project',{p_enquiry_id:e.id,
+      p_note:($('ws-complete-note')?$('ws-complete-note').value.trim():'')||null});
+  const cancelReq=$('wsCancelRequest');
+  if(cancelReq)cancelReq.onclick=()=>{
+    const reason=$('ws-cancel-reason')?$('ws-cancel-reason').value.trim():'';
+    const st=$('ws-cancel-status');
+    if(!reason){if(st)st.textContent='A written cancellation reason is required.';return;}
+    closureAction('cancel-request','ws-cancel-status',
+      'Request cancellation? The other participant must acknowledge before it takes effect. Delivery and review pause while pending.',
+      'request_cancellation',{p_enquiry_id:e.id,p_reason:reason});
+  };
+  const cancelAccept=$('wsCancelAccept');
+  if(cancelAccept)cancelAccept.onclick=()=>closureAction('cancel-respond','ws-cancel-status',
+    'Acknowledge cancellation? The project becomes a read-only cancelled record. No refund or settlement is performed.',
+    'respond_cancellation',{p_enquiry_id:e.id,p_accept:true,
+      p_note:($('ws-cancel-note')?$('ws-cancel-note').value.trim():'')||null});
+  const cancelDecline=$('wsCancelDecline');
+  if(cancelDecline)cancelDecline.onclick=()=>closureAction('cancel-respond','ws-cancel-status',
+    'Decline cancellation and continue the project?',
+    'respond_cancellation',{p_enquiry_id:e.id,p_accept:false,
+      p_note:($('ws-cancel-note')?$('ws-cancel-note').value.trim():'')||null});
+  const issueBtn=$('wsIssueReport');
+  if(issueBtn)issueBtn.onclick=()=>{
+    const reason=$('ws-issue-reason')?$('ws-issue-reason').value.trim():'';
+    const evidence=$('ws-issue-evidence')?$('ws-issue-evidence').value.trim():'';
+    const st=$('ws-issue-status');
+    if(!reason){if(st)st.textContent='A written issue reason is required.';return;}
+    if(evidence&&!/^https:\/\/[^\s]+$/i.test(evidence)){
+      if(st)st.textContent='Evidence link must be a valid https link.';return;}
+    closureAction('issue-report','ws-issue-status',null,'report_project_issue',
+      {p_enquiry_id:e.id,p_category:$('ws-issue-category').value,
+       p_reason:reason,p_evidence_url:evidence||null});
+  };
+  box.querySelectorAll('[data-issue-resolve],[data-issue-withdraw]').forEach(el=>{
+    el.onclick=()=>{
+      const id=el.dataset.issueResolve||el.dataset.issueWithdraw;
+      const action=el.dataset.issueResolve?'resolved':'withdrawn';
+      const noteEl=$('ws-issue-note-'+id);
+      closureAction('issue-'+action,'ws-issue-status-'+id,
+        action==='resolved'?'Mark this project issue resolved?':'Withdraw your issue report?',
+        'resolve_project_issue',{p_issue_id:id,p_action:action,
+          p_note:(noteEl?noteEl.value.trim():'')||null});
+    };
+  });
+  const feedbackBtn=$('wsFeedbackBtn');
+  if(feedbackBtn)feedbackBtn.onclick=()=>{
+    const text=$('ws-feedback')?$('ws-feedback').value.trim():'';
+    const st=$('ws-feedback-status');
+    if(!text){if(st)st.textContent='Write your private feedback first.';return;}
+    closureAction('feedback','ws-feedback-status',null,'submit_project_feedback',
+      {p_enquiry_id:e.id,p_feedback:text});
+  };
+
   const noteBtn=$('wsNoteBtn');
   if(noteBtn)noteBtn.onclick=async()=>{
     const nctx=captureAuthContext(false);

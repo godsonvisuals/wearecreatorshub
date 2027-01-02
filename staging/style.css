@@ -209,3 +209,9 @@ a.chip{text-decoration:none;display:inline-block}
 .ws-delivery{margin:10px 0}.ws-events{padding-left:18px}.ws-events li{margin:6px 0;overflow-wrap:anywhere}
 @media(max-width:640px){.ws-milestones li{align-items:flex-start;flex-direction:column;gap:6px}
 .ws-panel .btn{margin:0 6px 8px 0}}
+
+/* Phase 3F closure — charcoal + lime, mobile */
+.ws-closure{margin:10px 0;border-color:#3a4a1e}
+.ws-panel details.chat-quote{margin:10px 0}
+.ws-panel .quote-card .badge{background:#C8F539}
+@media(max-width:640px){.ws-closure{padding:12px}.ws-panel details.chat-quote .btn{margin:0 6px 8px 0}}
