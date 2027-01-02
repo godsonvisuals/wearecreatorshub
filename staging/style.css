@@ -198,3 +198,14 @@ a.chip{text-decoration:none;display:inline-block}
 .quote-total{border-bottom:none;font-size:17px}.quote-total b{color:#C8F539}
 .quote-preview{font-weight:800;color:#C8F539;min-height:20px}
 @media(max-width:640px){.quote-card{padding:12px}.quote-card .btn{margin:0 6px 8px 0}}
+
+/* Phase 3E project workspace — charcoal + lime */
+.ws-panel h4{margin:16px 0 6px}.ws-panel textarea,.ws-panel input,.ws-panel select{max-width:none}
+.ws-progress{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:10px 0}
+.ws-progress b{color:#C8F539}
+.ws-milestones{list-style:none;padding:0;margin:10px 0}
+.ws-milestones li{display:flex;justify-content:space-between;gap:12px;align-items:center;border:1px solid #2c2c2c;border-radius:12px;padding:10px 12px;margin:8px 0;background:#1e1e1e}
+.ws-milestones li span:first-child{overflow-wrap:anywhere}
+.ws-delivery{margin:10px 0}.ws-events{padding-left:18px}.ws-events li{margin:6px 0;overflow-wrap:anywhere}
+@media(max-width:640px){.ws-milestones li{align-items:flex-start;flex-direction:column;gap:6px}
+.ws-panel .btn{margin:0 6px 8px 0}}

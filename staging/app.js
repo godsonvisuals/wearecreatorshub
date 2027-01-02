@@ -203,7 +203,7 @@ function clearPrivateClientDom(){ // ALL private content dies on logout/account 
   unreadCounts=new Map();agreedEnquiryIds=new Set();sentEnquiryKeys.clear();
   if(pendingMessage&&pendingMessage.uploaded&&pendingMessage.path)
     queueOrphanUpload(pendingMessage.uid,pendingMessage.path);
-  pendingMessage=null;
+  pendingMessage=null;pendingDelivery=null;
   for(const id of ['dashboardBox','savedBox','threadBox','enquiryList','view-discuss']){
     const el=$(id);if(el)el.innerHTML='';}
   state.saved=new Map();state.savedFor=null;state.savedError='';
@@ -1061,7 +1061,7 @@ async function toggleSaved(creatorId){
   }finally{savedOpsInFlight.delete(opKey);}
 }
 function enquiryNextAction(e,hasIssuedQuote,hasAgreement){
-  if(hasAgreement)return 'Agreement accepted \u2014 project workspace arrives in Phase 3E';
+  if(hasAgreement)return 'Open the project workspace — milestones, delivery and review';
   if(hasIssuedQuote)return 'Review and accept the quotation in Project Enquiries';
   if(e.quotation)return 'Review the quotation in Project Enquiries';
   if(e.reply)return 'Read the creator reply in Project Enquiries';
@@ -1179,11 +1179,21 @@ async function loadDashboard(){
       :'<p class="muted">No project discussions yet. Discover a creator and choose Discuss Project to start one.</p>')
     +'<h3>Active &amp; completed projects</h3>'
     +(activeProjects
-      ?'<p class="muted">'+activeProjects+' agreed project'+(activeProjects===1?'':'s')
-       +'. The project workspace arrives in Phase 3E, and no payment has been taken in Phase 3.</p>'
-      :'<p class="muted">No projects yet. Accept a creator quotation in Project Enquiries to create your agreement. The project workspace arrives in Phase 3E, and no payment is taken in Phase 3.</p>')
+      ?'<p class="muted">'+activeProjects+' active project'+(activeProjects===1?'':'s')
+       +' in the project workspace. No payment has been taken in Phase 3.</p>'
+       +enquiries.filter(e=>agreedEnquiryIds.has(e.id)).map(e=>
+         '<div class="msg"><b>'+esc(e.need)+'</b> <span class="muted">with '
+         +esc(e.creator_name)+' · agreed</span><p><button class="btn primary" data-open-workspace="'
+         +esc(e.id)+'">Open Workspace</button></p></div>').join('')
+      :'<p class="muted">No projects yet. Accept a creator quotation in Project Enquiries to create your agreement and open the project workspace. No payment is taken in Phase 3.</p>')
     +'<h3>Saved creators</h3>'+savedListHtml();
   bindNav(box);bindSavedList(box,loadDashboard);
+  box.querySelectorAll('[data-open-workspace]').forEach(el=>el.onclick=()=>{
+    const e=enquiries.find(x=>x.id===el.dataset.openWorkspace);
+    if(!e||!isCurrentAuthContext(ctx))return;
+    show('enquiries');
+    setTimeout(()=>{if(isCurrentAuthContext(ctx))openThread(e);},50);
+  });
 }
 
 /* ===== Enquiries (participant IDs) ===== */
@@ -1615,7 +1625,7 @@ function agreementHtml(a,e){
     +quoteTermsHtml(snap)
     +'<p class="muted">Accepted '+esc(fmtTime(a.accepted_at||a.signed_at||a.created_at))
     +' by '+esc(e.client_name)+'. These terms are locked; scope changes need a separately accepted change order. '
-    +'No payment has been collected — the project workspace arrives in Phase 3E.</p></div>';
+    +'No payment has been collected. Open the Project Workspace below for milestones, delivery versions and review.</p></div>';
 }
 const quoteDraftKey=(uid,id)=>'wach_quote_draft:'+uid+':'+id;
 function quotePanelHtml(ctx,e,qdata,closed,showForm){
@@ -1810,6 +1820,7 @@ async function openThread(e,opts){
        +'<button class="btn primary" id="tmQuoteSave" type="button">Save Reply / Quotation</button>'
        +'<p id="tm-quote-status" role="status"></p></details>':'')
     +quotePanelHtml(ctx,e,qdata,closed,opts&&opts.showQuotation)
+    +(qdata.agreement?'<div id="tmWorkspaceSlot"></div>':'')
     +(threadHasOlder?'<button class="btn ghost" id="tmOlder">Load older messages</button>':'')
     +'<div class="thread-msgs" id="tmMsgs" aria-live="polite">'
     +(setupNeeded?'<p class="muted">Messaging is being set up. The brief above is saved; please check back shortly.</p>'
@@ -1832,6 +1843,7 @@ async function openThread(e,opts){
   if(window.innerWidth<900)box.scrollIntoView({behavior:'smooth',block:'start'});
   bindAttachButtons(box,ctx,e);
   bindQuotePanel(box,ctx,e);
+  if(qdata.agreement)loadWorkspacePanel(ctx,e);
   scrollThreadBottom();
   const bodyEl0=$('tm-body');
   if(bodyEl0){bodyEl0.addEventListener('input',()=>saveThreadDraft(ctx,e));
@@ -2287,6 +2299,232 @@ async function sendFeedback(){
     msg.textContent='Thank you! Your feedback has been received ✓';$('fb-text').value='';
   }catch(e){msg.textContent='Feedback could not be sent. Please try again later.'}
   $('fbBtn').disabled=false;
+}
+
+/* ===== Phase 3E project workspace =====
+   One private workspace per accepted agreement. All writes go through
+   database RPCs (ensure_workspace / submit_delivery / review_delivery /
+   add_workspace_note) that enforce participant, role, current-version
+   and revision-round rules server-side; this UI only presents them.
+   No payment, escrow or payout happens here; SafeStart stays a demo.
+   Cancellation/closure is Phase 3F. */
+const wsOpsInFlight=new Set();
+let pendingDelivery=null; // idempotent submit retry, per account+enquiry
+const WS_STATUS={in_progress:'In progress',in_review:'In review',
+  revision_requested:'Revision requested',delivered:'Delivered — all milestones approved',
+  not_started:'Not started',approved:'Approved',superseded:'Superseded by a newer version'};
+async function fetchWorkspace(ctx,e){
+  const wr=await sb.rpc('ensure_workspace',{p_enquiry_id:e.id});
+  if(!isCurrentAuthContext(ctx)||openThreadId!==e.id)return null;
+  if(wr.error)throw wr.error;
+  const w=Array.isArray(wr.data)?wr.data[0]:wr.data;
+  if(!w||!w.id)throw new Error('Workspace could not be opened.');
+  const [ms,ds,ev]=await Promise.all([
+    sb.from('workspace_milestones').select('*').eq('workspace_id',w.id).order('position'),
+    sb.from('workspace_deliveries').select('*').eq('workspace_id',w.id).order('version',{ascending:false}),
+    sb.from('workspace_events').select('*').eq('workspace_id',w.id).order('created_at',{ascending:false}).limit(50)]);
+  if(!isCurrentAuthContext(ctx)||openThreadId!==e.id)return null;
+  const bad=ms.error||ds.error||ev.error;
+  if(bad)throw bad;
+  return {w,milestones:ms.data||[],deliveries:ds.data||[],events:ev.data||[]};
+}
+function wsEventText(ev,e){
+  const d=ev.detail||{};
+  const who=ev.actor_id===e.creator_id?e.creator_name
+    :ev.actor_id===e.client_id?e.client_name:'Project';
+  const map={workspace_created:'Workspace opened from the accepted agreement',
+    delivery_submitted:'submitted delivery v'+(d.version||'')+(d.title?' — '+d.title:''),
+    delivery_approved:'approved delivery v'+(d.version||''),
+    revision_requested:'requested a revision on v'+(d.version||'')+(d.note?' — '+d.note:''),
+    status_note:'status note — '+(d.note||'')};
+  return who+' '+(map[ev.event_type]||ev.event_type.replace(/_/g,' '));
+}
+function workspaceHtml(ctx,e,ws){
+  const {w,milestones,deliveries,events}=ws;
+  const approved=milestones.filter(m=>m.status==='approved').length;
+  const latest=deliveries[0]||null;
+  const isCreator=ctx.uid===e.creator_id,isClient=ctx.uid===e.client_id;
+  const revLeft=Math.max(0,(w.revision_rounds_total||0)-(w.revisions_used||0));
+  let h='<details class="chat-quote ws-panel" id="tmWorkspace" open>'
+    +'<summary>Project Workspace</summary>'
+    +'<p class="muted">Private workspace for you and '
+    +esc(isCreator?e.client_name:e.creator_name)
+    +'. Staging workspace — no payment is collected or released here; SafeStart remains a demonstration until real payments exist.</p>'
+    +'<div class="ws-progress"><b>'+approved+' of '+milestones.length+' milestones approved</b>'
+    +'<span class="badge">'+esc(WS_STATUS[w.status]||w.status)+'</span>'
+    +'<span class="muted">Revision rounds: '+esc(w.revisions_used)+' of '
+    +esc(w.revision_rounds_total)+' used</span></div>'
+    +'<ol class="ws-milestones">'+milestones.map(m=>
+      '<li><span>'+esc(m.title)+'</span><span class="badge">'
+      +esc(WS_STATUS[m.status]||m.status)+'</span></li>').join('')+'</ol>';
+  if(deliveries.length){
+    h+='<h4>Delivery versions</h4>'+deliveries.map(d=>
+      '<div class="quote-card ws-delivery"><div class="quote-head"><b>v'+esc(d.version)
+      +' — '+esc(d.title)+'</b><span class="badge">'+esc(WS_STATUS[d.status]||d.status)
+      +'</span></div><p class="muted">Submitted '+esc(fmtTime(d.created_at))
+      +' by '+esc(e.creator_name)+'</p>'
+      +(d.note?'<p>'+esc(d.note).replace(/\n/g,'<br>')+'</p>':'')
+      +(d.delivery_url&&/^https:\/\//i.test(d.delivery_url)
+        ?'<p><a href="'+esc(d.delivery_url)+'" target="_blank" rel="noopener noreferrer">Open private review link</a></p>':'')
+      +(d.attachment_path?'<div class="attach-card"><span class="attach-icon" aria-hidden="true">\uD83D\uDCCE</span>'
+        +'<span class="attach-info"><b>'+esc(d.attachment_name||'Delivery file')+'</b>'
+        +'<small>'+esc([d.attachment_type||'',fmtSize(d.attachment_size)].filter(Boolean).join(' · ')||'Private file')+'</small></span>'
+        +'<button class="btn ghost attach-dl" data-attach="'+esc(d.attachment_path)+'">Download</button></div>':'')
+      +'</div>').join('');
+  }else h+='<p class="muted">No delivery submitted yet. '
+    +(isCreator?'Submit the first version below when it is ready for review.'
+      :'The creator will submit the first version here.')+'</p>';
+  if(isClient&&latest&&latest.status==='in_review'){
+    h+='<h4>Review v'+esc(latest.version)+'</h4>'
+      +'<p class="muted">Approve this exact version, or request a revision with written feedback. '
+      +revLeft+' included revision round'+(revLeft===1?'':'s')+' remaining.</p>'
+      +'<label>Feedback (required for a revision)<textarea id="ws-review-note" maxlength="4000" placeholder="e.g. 00:15 — adjust the product logo timing"></textarea></label>'
+      +'<p><button class="btn primary" id="wsApprove" type="button">Approve v'+esc(latest.version)+'</button> '
+      +'<button class="btn ghost" id="wsRevise" type="button">Request Revision</button></p>'
+      +'<p id="ws-review-status" role="status"></p>';
+  }
+  if(isCreator){
+    h+='<h4>Submit delivery version</h4>'
+      +'<p class="muted">You stay in control of the creative process. A new version supersedes any version still awaiting review; submitted versions cannot be edited.</p>'
+      +'<label>Milestone<select id="ws-milestone">'
+      +milestones.map(m=>'<option value="'+esc(m.id)+'">'+esc(m.position)+'. '+esc(m.title)+'</option>').join('')
+      +'</select></label>'
+      +'<label>Title<input id="ws-title" maxlength="300" placeholder="e.g. First cut"></label>'
+      +'<label>Private review link (https)<input id="ws-url" maxlength="1000" placeholder="https://…"></label>'
+      +'<label>Delivery notes<textarea id="ws-note" maxlength="4000" placeholder="What changed, what to check"></textarea></label>'
+      +'<label>Attach delivery file (optional, max 10 MB)<input id="ws-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.mp3,.wav,.txt,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip"></label>'
+      +'<p><button class="btn primary" id="wsSubmit" type="button">Submit Delivery</button></p>'
+      +'<p id="ws-submit-status" role="status"></p>'
+      +'<h4>Status note</h4><label>Progress update for the client<textarea id="ws-status-note" maxlength="2000"></textarea></label>'
+      +'<p><button class="btn ghost" id="wsNoteBtn" type="button">Add Status Note</button></p>'
+      +'<p id="ws-note-status" role="status"></p>';
+  }
+  if(events.length)
+    h+='<h4>Activity</h4><ul class="ws-events">'+events.map(ev=>
+      '<li>'+esc(wsEventText(ev,e))+' <span class="muted">· '+esc(fmtTime(ev.created_at))+'</span></li>').join('')+'</ul>';
+  return h+'</details>';
+}
+function bindWorkspace(box,ctx,e,ws){
+  bindAttachButtons(box,ctx,e);
+  const reload=()=>{if(isCurrentAuthContext(ctx)&&openThreadId===e.id)openThread(e);};
+  const review=async(decision)=>{
+    const rctx=captureAuthContext(false);
+    if(!rctx||rctx.uid!==ctx.uid||rctx.uid!==e.client_id||openThreadId!==e.id)return;
+    const latest=ws.deliveries[0];if(!latest)return;
+    const noteEl=$('ws-review-note'),st=$('ws-review-status');
+    const note=noteEl?noteEl.value.trim():'';
+    if(decision==='revision_requested'&&!note){
+      if(st)st.textContent='Written feedback is required to request a revision.';return;}
+    const opKey='review:'+rctx.uid+':'+e.id;
+    if(wsOpsInFlight.has(opKey))return;
+    wsOpsInFlight.add(opKey);
+    if(st)st.textContent='Saving review…';
+    try{
+      const r=await sb.rpc('review_delivery',
+        {p_delivery_id:latest.id,p_decision:decision,p_note:note||null});
+      if(!isCurrentAuthContext(rctx)||openThreadId!==e.id)return;
+      if(r.error){if(st)st.textContent='Review could not be saved: '+errText(r.error);return;}
+      reload();
+    }catch(err){
+      if(isCurrentAuthContext(rctx)&&openThreadId===e.id&&st)
+        st.textContent='Review could not be saved: '+errText(err);
+    }finally{wsOpsInFlight.delete(opKey);}
+  };
+  const ap=$('wsApprove');if(ap)ap.onclick=()=>review('approved');
+  const rv=$('wsRevise');if(rv)rv.onclick=()=>review('revision_requested');
+  const submit=$('wsSubmit');
+  if(submit)submit.onclick=async()=>{
+    const sctx=captureAuthContext(false);
+    if(!sctx||sctx.uid!==ctx.uid||sctx.uid!==e.creator_id||openThreadId!==e.id)return;
+    const st=$('ws-submit-status');
+    const title=$('ws-title').value.trim(),url=$('ws-url').value.trim(),
+      note=$('ws-note').value.trim(),milestoneId=$('ws-milestone').value||null,
+      file=$('ws-file').files[0]||null;
+    if(!title){st.textContent='Add a delivery title.';return;}
+    if(!url&&!file){st.textContent='Add a private review link or attach the delivery file.';return;}
+    if(url&&!/^https:\/\/[^\s]+$/i.test(url)){st.textContent='Delivery link must be a valid https link.';return;}
+    const prob=attachmentProblem(file);if(prob){st.textContent=prob;return;}
+    const opKey='submit:'+sctx.uid+':'+e.id;
+    if(wsOpsInFlight.has(opKey))return;
+    // Idempotent retry: same form content reuses the submission id (and
+    // uploaded path), so an ambiguous network failure cannot duplicate.
+    const fileSig=file?[file.name,file.size,file.lastModified||0].join(':'):'';
+    const key=JSON.stringify([sctx.uid,e.id,milestoneId,title,url,note,fileSig]);
+    if(!pendingDelivery||pendingDelivery.key!==key)
+      pendingDelivery={key,uid:sctx.uid,enquiryId:e.id,
+        submissionId:(crypto.randomUUID?crypto.randomUUID()
+          :'d'+Date.now()+'-'+Math.random().toString(16).slice(2)),
+        path:null,uploaded:false};
+    const pending=pendingDelivery;
+    wsOpsInFlight.add(opKey);submit.disabled=true;st.textContent='Submitting…';
+    try{
+      if(file&&!pending.uploaded){
+        if(!pending.path)
+          pending.path=e.id+'/'+sctx.uid+'/'+pending.submissionId+'.'
+            +file.name.split('.').pop().toLowerCase();
+        const up=await sb.storage.from('project-attachments')
+          .upload(pending.path,file,{contentType:attachmentMime(file),upsert:false});
+        if(up.error&&!/already exists|duplicate/i.test(up.error.message||''))throw up.error;
+        pending.uploaded=true;
+      }
+      if(!isCurrentAuthContext(sctx)||openThreadId!==e.id)return;
+      const r=await sb.rpc('submit_delivery',{
+        p_enquiry_id:e.id,p_milestone_id:milestoneId,p_title:title,
+        p_delivery_url:url||null,p_note:note||null,
+        p_attachment_path:pending.uploaded?pending.path:null,
+        p_attachment_name:file?file.name:null,
+        p_attachment_type:file?attachmentMime(file):null,
+        p_attachment_size:file?file.size:null,
+        p_client_submission_id:pending.submissionId});
+      if(!isCurrentAuthContext(sctx)||openThreadId!==e.id)return;
+      if(r.error){st.textContent='Delivery could not be submitted: '+errText(r.error)
+        +' Your form is kept — try again.';return;}
+      pendingDelivery=null;reload();
+    }catch(err){
+      if(isCurrentAuthContext(sctx)&&openThreadId===e.id)
+        st.textContent='Delivery could not be submitted: '+errText(err)
+          +' Your form is kept — try again.';
+    }finally{wsOpsInFlight.delete(opKey);submit.disabled=false;}
+  };
+  const noteBtn=$('wsNoteBtn');
+  if(noteBtn)noteBtn.onclick=async()=>{
+    const nctx=captureAuthContext(false);
+    if(!nctx||nctx.uid!==ctx.uid||nctx.uid!==e.creator_id||openThreadId!==e.id)return;
+    const st=$('ws-note-status'),note=$('ws-status-note').value.trim();
+    if(!note){st.textContent='Write the status note first.';return;}
+    const opKey='note:'+nctx.uid+':'+e.id;
+    if(wsOpsInFlight.has(opKey))return;
+    wsOpsInFlight.add(opKey);st.textContent='Saving…';
+    try{
+      const r=await sb.rpc('add_workspace_note',{p_enquiry_id:e.id,p_note:note});
+      if(!isCurrentAuthContext(nctx)||openThreadId!==e.id)return;
+      if(r.error){st.textContent='Note could not be saved: '+errText(r.error);return;}
+      reload();
+    }catch(err){
+      if(isCurrentAuthContext(nctx)&&openThreadId===e.id)
+        st.textContent='Note could not be saved: '+errText(err);
+    }finally{wsOpsInFlight.delete(opKey);}
+  };
+}
+async function loadWorkspacePanel(ctx,e){
+  const slot=$('tmWorkspaceSlot');if(!slot)return;
+  slot.innerHTML='<details class="chat-quote ws-panel" open><summary>Project Workspace</summary>'
+    +'<p class="muted">Loading workspace…</p></details>';
+  try{
+    const ws=await fetchWorkspace(ctx,e);
+    if(!ws||!isCurrentAuthContext(ctx)||openThreadId!==e.id)return;
+    const slot2=$('tmWorkspaceSlot');if(!slot2)return;
+    slot2.innerHTML=workspaceHtml(ctx,e,ws);
+    bindWorkspace(slot2,ctx,e,ws);
+  }catch(err){
+    if(!isCurrentAuthContext(ctx)||openThreadId!==e.id)return;
+    const slot2=$('tmWorkspaceSlot');if(!slot2)return;
+    slot2.innerHTML='<details class="chat-quote ws-panel" open><summary>Project Workspace</summary>'
+      +'<p class="muted">Workspace could not be loaded: '+esc(errText(err))
+      +' This is a loading problem, not an empty workspace. Messaging below still works.</p>'
+      +'<button class="btn ghost" id="wsRetry" type="button">Try Again</button></details>';
+    const rb=$('wsRetry');if(rb)rb.onclick=()=>loadWorkspacePanel(ctx,e);
+  }
 }
 
 /* ===== Wiring ===== */
