@@ -1,5 +1,5 @@
 # Database migrations — applied status (staging xeipjbfdqdfwfnjoueur)
-Updated 2027-01-02 ~15:35 IST (Phase 3E applied + verified). Production: none of the Phase 2/3 staging
+Updated 2027-01-02 ~15:58 IST (Phase 3E QC corrections applied on staging, probes PASS). Production: none of the Phase 2/3 staging
 migrations applied; production deploy not approved.
 Rule: run FULL files in Supabase SQL Editor, never shortened versions
 (shortened runs caused the Phase 3C/3D schema gaps found in audit).
@@ -98,6 +98,47 @@ Rule: run FULL files in Supabase SQL Editor, never shortened versions
   audit timeline retained; post-agreement messaging preserved,
   withdraw after agreement still blocked, agreement intact/active.
   No payments; cancellation/closure stays Phase 3F.
+
+- `2027-01-02-phase3e-qc-corrections.sql` — applied 2027-01-02
+  ~15:57 IST on staging (full file, Supabase SQL Editor, "Success.
+  No rows returned"; verified constraint
+  workspace_milestones_title_len_ck, ensure_workspace /
+  submit_delivery / review_delivery functions, storage pa_delete
+  policy). Independent QC 34 tests 33 PASS / 1 FAIL
+  (submission after delivered) + related risks. Pre-fix live probe
+  `qc/phase3e_qc_corrections_probe.py` confirmed FAILs: delivered
+  submit 200, approved-milestone resubmit 200 (reopened), cross-
+  milestone submit superseded pending delivery (both milestones
+  in_review), fake attachment path / wrong size / wrong mime 200,
+  milestones truncated at 20 and titles at 300. Correction:
+  delivered/approved submit blocked in DB (idempotent retry still
+  returns existing), one pending review at a time (same-milestone
+  resubmit only), attachment object existence/owner/size/mime/name
+  validation, referenced delivery/message files undeletable,
+  milestones preserved to 200 lines / 1000-char titles with explicit
+  error beyond, backfill of truncated non-delivered workspaces.
+  Frontend hides unavailable delivery actions. Post-apply rerun
+  2027-01-02 ~15:58 IST: `qc/phase3e_qc_corrections_probe.py`
+  **35/35 PASS, RESULT PASS** and `qc/phase3e_workspace_probe.py`
+  **31/31 PASS, RESULT PASS** (dummy creator.a/client.a/client.b,
+  staging only, production untouched). Evidence: approved-milestone
+  resubmit 403 and stays approved; new submission after delivered
+  403 (with and without milestone), idempotent retry after
+  delivered returns existing; cross-milestone submit while review
+  pending 403, pending delivery/milestone states consistent,
+  same-milestone resubmit supersedes only own version; valid
+  revision + resubmit + approve preserved; fake attachment object,
+  size mismatch and mime mismatch 403, real attachment delivery
+  accepted, client participant signed URL downloads, outsider
+  signed URL blocked and cannot read deliveries; referenced
+  delivery file delete blocked/preserved, unreferenced own file
+  deletable; all 25 agreed milestones preserved (no 20 cap),
+  415-char milestone title preserved in full; two-way messaging,
+  agreement intact/active and activity history retained.
+  Staging frontend deploy + GitHub commit still parent step.
+
+## Prepared, NOT applied
+- None currently for Phase 3E.
 
 ## Superseded
 - `2027-01-01-phase2-final-constraints.sql` — partially superseded by
