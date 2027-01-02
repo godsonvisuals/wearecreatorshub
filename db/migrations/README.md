@@ -201,3 +201,5 @@ Rule: run FULL files in Supabase SQL Editor, never shortened versions
   `qc/phase3e_workspace_probe.py`, this updated README, and staging
   frontend upload. (No-close migration + probe committed 2027-01-01
   as `d005d57` / `5ff190b`; message-tamper as `63d1dec` / `d50e299`.)
+- `2027-01-02-phase3f-stale-terminal-fixes.sql` — APPLIED staging 2027-01-02, old 3-arg respond_cancellation dropped verified. BUG-01 immutable cancellation_request_id + token-validated respond_cancellation; BUG-02 terminal issue report/resolve DB-blocked, feedback preserved. Live probes PASS: stale-terminal 21/21, closure 65/65, workspace 31/31, corrections 35/35, full-check 83/83 (total 235/235).
+
