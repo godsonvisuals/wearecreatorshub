@@ -2383,19 +2383,38 @@ function workspaceHtml(ctx,e,ws){
       +'<button class="btn ghost" id="wsRevise" type="button">Request Revision</button></p>'
       +'<p id="ws-review-status" role="status"></p>';
   }
-  if(isCreator){
+  const pending=deliveries.find(d=>d.status==='in_review')||null;
+  const openMilestones=milestones.filter(m=>m.status!=='approved');
+  if(isCreator&&w.status==='delivered'){
+    h+='<h4>Project delivered</h4><p class="muted">All milestones are approved, so no new delivery versions can be submitted. '
+      +'Messaging stays open; project completion and closure arrive in the next phase.</p>';
+  }else if(isCreator&&!openMilestones.length){
+    h+='<p class="muted">Every milestone is approved — there is nothing left to submit.</p>';
+  }else if(isCreator){
     h+='<h4>Submit delivery version</h4>'
-      +'<p class="muted">You stay in control of the creative process. A new version supersedes any version still awaiting review; submitted versions cannot be edited.</p>'
+      +'<p class="muted">You stay in control of the creative process. '
+      +(pending?'A version is awaiting client review: you can replace it with a newer version for the same milestone, or wait for the review before submitting for a different milestone. '
+               :'Submitted versions cannot be edited, and approved milestones cannot be reopened.')
+      +'</p>'
       +'<label>Milestone<select id="ws-milestone">'
-      +milestones.map(m=>'<option value="'+esc(m.id)+'">'+esc(m.position)+'. '+esc(m.title)+'</option>').join('')
+      +milestones.map(m=>{
+        const approved=m.status==='approved';
+        const blockedByPending=pending&&pending.milestone_id!==m.id;
+        const dis=approved||blockedByPending;
+        const label=m.position+'. '+m.title+(approved?' (approved)':blockedByPending?' (review pending on another milestone)':'');
+        return '<option value="'+esc(m.id)+'"'+(dis?' disabled':'')
+          +(pending&&pending.milestone_id===m.id?' selected':'')+'>'+esc(label)+'</option>';
+      }).join('')
       +'</select></label>'
       +'<label>Title<input id="ws-title" maxlength="300" placeholder="e.g. First cut"></label>'
       +'<label>Private review link (https)<input id="ws-url" maxlength="1000" placeholder="https://…"></label>'
       +'<label>Delivery notes<textarea id="ws-note" maxlength="4000" placeholder="What changed, what to check"></textarea></label>'
       +'<label>Attach delivery file (optional, max 10 MB)<input id="ws-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.mp3,.wav,.txt,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip"></label>'
       +'<p><button class="btn primary" id="wsSubmit" type="button">Submit Delivery</button></p>'
-      +'<p id="ws-submit-status" role="status"></p>'
-      +'<h4>Status note</h4><label>Progress update for the client<textarea id="ws-status-note" maxlength="2000"></textarea></label>'
+      +'<p id="ws-submit-status" role="status"></p>';
+  }
+  if(isCreator){
+    h+='<h4>Status note</h4><label>Progress update for the client<textarea id="ws-status-note" maxlength="2000"></textarea></label>'
       +'<p><button class="btn ghost" id="wsNoteBtn" type="button">Add Status Note</button></p>'
       +'<p id="ws-note-status" role="status"></p>';
   }
