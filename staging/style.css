@@ -215,3 +215,13 @@ a.chip{text-decoration:none;display:inline-block}
 .ws-panel details.chat-quote{margin:10px 0}
 .ws-panel .quote-card .badge{background:#C8F539}
 @media(max-width:640px){.ws-closure{padding:12px}.ws-panel details.chat-quote .btn{margin:0 6px 8px 0}}
+
+/* Inline confirmation / notice — charcoal + lime, no native popups */
+.inline-confirm{border:1px solid #C8F539;border-radius:14px;padding:14px 16px;margin:12px 0;background:#242424;color:#F3F1E7;max-width:640px}
+.inline-confirm p{margin:0 0 12px;line-height:1.6}
+.inline-confirm label{margin:0 0 12px}
+.inline-confirm input{max-width:none}
+.inline-confirm-row{display:flex;gap:10px;flex-wrap:wrap}
+.inline-notice{position:fixed;left:50%;transform:translateX(-50%);bottom:22px;z-index:60;display:flex;gap:14px;align-items:center;max-width:min(640px,calc(100vw - 32px));background:#242424;color:#F3F1E7;border:1px solid #C8F539;border-radius:14px;padding:14px 16px;box-shadow:0 12px 32px rgba(0,0,0,.45);line-height:1.5}
+.inline-notice .btn{flex:none;padding:8px 14px}
+@media(max-width:640px){.inline-notice{bottom:84px}.inline-confirm .btn{margin:0}}

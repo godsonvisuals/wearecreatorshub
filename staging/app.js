@@ -45,6 +45,83 @@ function embedFor(link){
   return null;
 }
 const $=id=>document.getElementById(id);
+
+/* ===== Inline confirmation / notice (NO native browser popups) =====
+   User rule (3C): browser confirm/alert/prompt must never appear.
+   Two-step in place: first click shows a charcoal+lime panel next to
+   the button; only the inline confirm button runs the action. Errors
+   stay visible in-page until dismissed. */
+function inlineNotice(msg){
+  document.querySelectorAll('.inline-notice').forEach(n=>n.remove());
+  const box=document.createElement('div');
+  box.className='inline-notice';box.setAttribute('role','alert');
+  const text=document.createElement('span');text.textContent=String(msg);
+  const close=document.createElement('button');
+  close.type='button';close.className='btn ghost';close.textContent='Dismiss';
+  close.onclick=()=>box.remove();
+  box.append(text,close);document.body.appendChild(box);
+  close.focus();
+}
+let inlinePanelCancel=null;
+function inlinePanel(anchor){
+  if(inlinePanelCancel)inlinePanelCancel(); // resolve any open panel as cancelled
+  document.querySelectorAll('.inline-confirm').forEach(n=>n.remove());
+  const panel=document.createElement('div');
+  panel.className='inline-confirm';panel.setAttribute('role','alertdialog');
+  if(anchor&&document.contains(anchor))anchor.after(panel);
+  else (document.querySelector('main')||document.body).prepend(panel);
+  return panel;
+}
+function inlineConfirm(anchor,text,confirmLabel){
+  return new Promise(resolve=>{
+    const panel=inlinePanel(anchor);
+    const msg=document.createElement('p');msg.textContent=String(text);
+    const row=document.createElement('div');row.className='inline-confirm-row';
+    const yes=document.createElement('button');
+    yes.type='button';yes.className='btn primary';
+    yes.textContent=confirmLabel||'Confirm';
+    const no=document.createElement('button');
+    no.type='button';no.className='btn ghost';no.textContent='Cancel';
+    row.append(yes,no);panel.append(msg,row);
+    const wasDisabled=anchor?anchor.disabled:false;
+    if(anchor)anchor.disabled=true;
+    const done=v=>{panel.remove();inlinePanelCancel=null;
+      if(anchor&&document.contains(anchor))anchor.disabled=wasDisabled;
+      document.removeEventListener('keydown',onKey);resolve(v);};
+    inlinePanelCancel=()=>done(false);
+    const onKey=ev=>{if(ev.key==='Escape')done(false);};
+    document.addEventListener('keydown',onKey);
+    yes.onclick=()=>done(true);no.onclick=()=>done(false);
+    panel.scrollIntoView({block:'nearest'});yes.focus();
+  });
+}
+function inlinePrompt(anchor,label,value,confirmLabel,readOnly){
+  return new Promise(resolve=>{
+    const panel=inlinePanel(anchor);
+    const lab=document.createElement('label');lab.textContent=String(label);
+    const input=document.createElement('input');
+    input.value=String(value||'');if(readOnly)input.readOnly=true;
+    lab.appendChild(input);
+    const row=document.createElement('div');row.className='inline-confirm-row';
+    const yes=document.createElement('button');
+    yes.type='button';yes.className='btn primary';
+    yes.textContent=confirmLabel||'Save';
+    const no=document.createElement('button');
+    no.type='button';no.className='btn ghost';no.textContent='Cancel';
+    row.append(yes,no);panel.append(lab,row);
+    const wasDisabled=anchor?anchor.disabled:false;
+    if(anchor)anchor.disabled=true;
+    const done=v=>{panel.remove();inlinePanelCancel=null;
+      if(anchor&&document.contains(anchor))anchor.disabled=wasDisabled;
+      document.removeEventListener('keydown',onKey);resolve(v);};
+    inlinePanelCancel=()=>done(null);
+    const onKey=ev=>{if(ev.key==='Escape')done(null);
+      if(ev.key==='Enter'&&document.activeElement===input)done(input.value);};
+    document.addEventListener('keydown',onKey);
+    yes.onclick=()=>done(input.value);no.onclick=()=>done(null);
+    panel.scrollIntoView({block:'nearest'});input.focus();input.select();
+  });
+}
 const isCreator=()=>state.profile&&state.profile.role==='Creator';
 const isClient=()=>state.profile&&state.profile.role==='Client';
 /* Phase 2A username identity: lowercase, 3-30, letters/numbers/underscore.
@@ -733,12 +810,12 @@ async function openWork(id,origin){
   try{ // fresh row so title/creator_name/available are never stale
     const {data,error}=await sb.from('public_works').select('*').eq('id',id).maybeSingle();
     if(error)throw error;
-    if(!data){alert('This work is no longer available.');await loadWorks();show('home');return}
+    if(!data){inlineNotice('This work is no longer available.');await loadWorks();show('home');return}
     w=data;
     const i=state.works.findIndex(x=>String(x.id)===String(id));
     if(i>=0)state.works[i]=w;else state.works.unshift(w);
     syncCreatorNames();
-  }catch(e){if(!w){alert('Could not load this work: '+errText(e));return}} // fall back to cached copy on network failure
+  }catch(e){if(!w){inlineNotice('Could not load this work: '+errText(e));return}} // fall back to cached copy on network failure
   if(!w)return;
   const embed=embedFor(w.link||''),own=state.user&&state.user.id===w.creator_id;
   $('view-work').innerHTML=`<button class="link" id="wBack">← Back</button>
@@ -758,7 +835,7 @@ async function openWork(id,origin){
     else if(origin&&origin.profileId)openProfile(origin.profileId);
     else show('home');};
   $('wProfile').onclick=()=>openProfile(w.creator_id);
-  if(own){$('wDelete').onclick=()=>deleteWork(w.id);$('wEdit').onclick=()=>editWork(w);}
+  if(own){$('wDelete').onclick=ev=>deleteWork(w.id,ev.currentTarget);$('wEdit').onclick=ev=>editWork(w,ev.currentTarget);}
   else if($('wDiscuss'))$('wDiscuss').onclick=()=>{if(isClient())openDiscuss(w.creator_id,w.creator_name);
     else{setPendingDiscuss({id:w.creator_id,name:w.creator_name});state.role='Client';
      document.querySelectorAll('.role').forEach(r=>r.classList.toggle('active',r.dataset.role==='Client'));
@@ -784,24 +861,24 @@ async function publish(){
   }catch(e){$('pub-msg').textContent='Publish failed: '+errText(e);}
   finally{publishInFlight=false;$('pubBtn').disabled=false;}
 }
-async function deleteWork(id){
-  if(!confirm('Delete this work?'))return;
+async function deleteWork(id,btn){
+  if(!await inlineConfirm(btn,'Delete this work? This cannot be undone.','Delete Work'))return;
   try{
     const {data:rows,error}=await sb.from('works').delete().eq('id',id).eq('creator_id',state.user.id).select('id');
-    if(error){alert('Delete failed: '+error.message);return}
-    if(!rows||!rows.length){alert('Delete failed: this work was not deleted (it may already be gone).');await loadWorks();show('home');return}
+    if(error){inlineNotice('Delete failed: '+error.message);return}
+    if(!rows||!rows.length){inlineNotice('Delete failed: this work was not deleted (it may already be gone).');await loadWorks();show('home');return}
     await loadWorks();show('home');
-  }catch(e){alert('Delete failed: '+errText(e));}
+  }catch(e){inlineNotice('Delete failed: '+errText(e));}
 }
-async function editWork(w){
-  const title=prompt('New title',w.title);if(!title||!title.trim())return;
+async function editWork(w,btn){
+  const title=await inlinePrompt(btn,'New title',w.title,'Save Title');if(!title||!title.trim())return;
   try{
     const {data:rows,error}=await sb.from('works').update({title:title.trim()}).eq('id',w.id).eq('creator_id',state.user.id).select('id,title');
-    if(error){alert('Edit failed: '+error.message);return}
-    if(!rows||!rows.length){alert('Edit failed: this work was not updated (it may already be gone).');await loadWorks();show('home');return}
-    if(rows[0].title!==title.trim()){alert('Edit saved but verification did not match — please reopen the work.');}
+    if(error){inlineNotice('Edit failed: '+error.message);return}
+    if(!rows||!rows.length){inlineNotice('Edit failed: this work was not updated (it may already be gone).');await loadWorks();show('home');return}
+    if(rows[0].title!==title.trim()){inlineNotice('Edit saved but verification did not match — please reopen the work.');}
     await loadWorks();openWork(w.id);
-  }catch(e){alert('Edit failed: '+errText(e));}
+  }catch(e){inlineNotice('Edit failed: '+errText(e));}
 }
 
 /* ===== Profile (creator_id only) ===== */
@@ -820,9 +897,9 @@ async function openProfile(creatorId){
     }
   }catch(e){
     if(state.user&&state.user.id===creatorId&&state.profile){p={...state.profile};worksError=errText(e);}
-    else{alert('Could not load this profile: '+errText(e));return}
+    else{inlineNotice('Could not load this profile: '+errText(e));return}
   }
-  if(!p){alert('Profile not found');return}
+  if(!p){inlineNotice('Profile not found');return}
   if(worksError)mine=state.works.filter(w=>w.creator_id===p.id); // cached fallback, flagged below
   else{ // replace this creator's cached works with the fresh set (drops deleted, adds new)
     state.works=state.works.filter(w=>w.creator_id!==p.id).concat(mine)
@@ -862,7 +939,7 @@ async function openProfile(creatorId){
   const site=$('pSite');if(site)site.onclick=()=>openPortfolioByUsername(p.username);
   const sh=$('pShare');if(sh)sh.onclick=async()=>{const url=profileShareUrl(p.username);
     try{await navigator.clipboard.writeText(url);sh.textContent='Link Copied ✓';}
-    catch{prompt('Copy your portfolio link',url);}};
+    catch{await inlinePrompt(sh,'Copy your portfolio link',url,'Done',true);}};
 }
 async function openPortfolioByUsername(raw){ // Phase 2B: personal portfolio website, public ?u=username
   const u=normalizeUsername(raw);
@@ -981,10 +1058,10 @@ function renderPortfolio(p,mine,worksError,cfg,isPreview){ // 2B/2C page + 2D se
     show('signin');$('si-msg').textContent='Sign in with a Client account to discuss a project with '+p.name+'.';});
   bindSaveBtns(box);
   const sh=$('pfShare');if(sh)sh.onclick=async()=>{const url=profileShareUrl(p.username);
-    try{await navigator.clipboard.writeText(url);sh.textContent='Link Copied ✓';}catch{prompt('Copy portfolio link',url);}};
+    try{await navigator.clipboard.writeText(url);sh.textContent='Link Copied ✓';}catch{await inlinePrompt(sh,'Copy portfolio link',url,'Done',true);}};
   const ns=$('pfNativeShare');if(ns)ns.onclick=async()=>{const url=profileShareUrl(p.username);
     if(navigator.share){try{await navigator.share({title:seoTitle,text:seoDesc,url});}catch{}}
-    else{try{await navigator.clipboard.writeText(url);ns.textContent='Link Copied ✓';}catch{prompt('Copy portfolio link',url);}}};
+    else{try{await navigator.clipboard.writeText(url);ns.textContent='Link Copied ✓';}catch{await inlinePrompt(ns,'Copy portfolio link',url,'Done',true);}}};
 }
 async function openProfileByUsername(raw){return openPortfolioByUsername(raw);}
 function renderCreators(){
@@ -1023,15 +1100,15 @@ function saveBtnHtml(id){
 function bindSaveBtns(root,after){
   (root||document).querySelectorAll('[data-save]').forEach(el=>el.onclick=async()=>{
     const id=el.dataset.save;el.disabled=true;
-    const ok=await toggleSaved(id);
+    const ok=await toggleSaved(id,el);
     if(!document.contains(el))return; // DOM was cleared by logout/switch mid-flight
     if(ok&&after)after();else if(ok){el.textContent=isSaved(id)?'★ Saved':'☆ Save Creator';el.disabled=false;}
     else el.disabled=false;
   });
 }
-async function toggleSaved(creatorId){
+async function toggleSaved(creatorId,anchor){
   const ctx=captureAuthContext(true);
-  if(!ctx){alert('Only Client accounts can save creators to a private shortlist.');return false;}
+  if(!ctx){inlineNotice('Only Client accounts can save creators to a private shortlist.');return false;}
   if(ctx.uid===creatorId)return false;
   const opKey=ctx.uid+':'+creatorId;
   if(savedOpsInFlight.has(opKey))return false; // concurrent duplicate operation
@@ -1058,7 +1135,7 @@ async function toggleSaved(creatorId){
     state.savedFor=ctx.uid;state.savedError='';return true;
   }catch(e){
     if(!isCurrentAuthContext(ctx))return false; // no stale error alerts either
-    alert('Saved creators: '+errText(e));return false;
+    inlineNotice('Saved creators: '+errText(e));return false;
   }finally{savedOpsInFlight.delete(opKey);}
 }
 function enquiryNextAction(e,hasIssuedQuote,hasAgreement,wsStatus){
@@ -1211,8 +1288,8 @@ async function loadDashboard(){
 /* ===== Enquiries (participant IDs) ===== */
 function openDiscuss(creatorId,creatorName){
   if(!requireAuth())return;
-  if(!isClient()){alert('Only client accounts can start a project discussion. Creator-to-creator enquiries are not allowed.');return}
-  if(state.user.id===creatorId){alert('You cannot discuss a project with yourself.');return}
+  if(!isClient()){inlineNotice('Only client accounts can start a project discussion. Creator-to-creator enquiries are not allowed.');return}
+  if(state.user.id===creatorId){inlineNotice('You cannot discuss a project with yourself.');return}
   const draftKey='wach_brief_'+state.user.id+'_'+creatorId;
   let draft={};try{draft=JSON.parse(sessionStorage.getItem(draftKey)||'{}')}catch{}
   $('view-discuss').innerHTML=`<button class="link" data-nav="home">← Back</button>
@@ -1501,17 +1578,17 @@ function bindAttachButtons(root,ctx,e){
     // before requesting and again before opening the signed URL.
     if(!clickCtx||clickCtx.uid!==ctx.uid||!isCurrentAuthContext(clickCtx)
        ||openThreadId!==e.id||!path.startsWith(e.id+'/')){
-      alert('Account changed — attachment not opened.');return;}
+      inlineNotice('Account changed — attachment not opened.');return;}
     el.disabled=true;
     try{
       const {data,error}=await sb.storage.from('project-attachments')
         .createSignedUrl(path,3600);
       if(!isCurrentAuthContext(clickCtx)||openThreadId!==e.id){
-        alert('Account changed — attachment not opened.');return;}
-      if(error||!data||!data.signedUrl){alert('Attachment could not be opened: '+errText(error));return}
+        inlineNotice('Account changed — attachment not opened.');return;}
+      if(error||!data||!data.signedUrl){inlineNotice('Attachment could not be opened: '+errText(error));return}
       window.open(data.signedUrl,'_blank','noopener');
     }catch(err){
-      if(isCurrentAuthContext(clickCtx))alert('Attachment could not be opened: '+errText(err));
+      if(isCurrentAuthContext(clickCtx))inlineNotice('Attachment could not be opened: '+errText(err));
     }finally{if(document.contains(el))el.disabled=false;}
   });
 }
@@ -1755,12 +1832,14 @@ function bindQuotePanel(box,ctx,e){
   const respond=async(qid,next,btn)=>{
     const rctx=captureAuthContext(false);
     if(!rctx||rctx.uid!==ctx.uid||rctx.uid!==e.client_id||openThreadId!==e.id){
-      alert('Account changed — quotation action not sent. Please reopen the discussion.');return;}
+      inlineNotice('Account changed — quotation action not sent. Please reopen the discussion.');return;}
     if(threadStatus(e)!=='discussing'){
-      alert('This discussion is '+threadStatus(e)+' — quotation actions are closed.');return;}
+      inlineNotice('This discussion is '+threadStatus(e)+' — quotation actions are closed.');return;}
     const opKey=rctx.uid+':'+e.id;
-    if(quoteOpsInFlight.has(opKey)){alert('Please wait — your previous quotation action is still being saved.');return;}
-    if(next==='accepted'&&!confirm('Accept this quotation? The agreed terms will be locked as your agreement. No payment is collected in Phase 3.'))return;
+    if(quoteOpsInFlight.has(opKey)){inlineNotice('Please wait — your previous quotation action is still being saved.');return;}
+    if(next==='accepted'&&!await inlineConfirm(btn,'Accept this quotation? The agreed terms will be locked as your agreement. No payment is collected in Phase 3.','Accept Quotation'))return;
+    if(!isCurrentAuthContext(rctx)||openThreadId!==e.id){
+      inlineNotice('Account changed — quotation action not sent. Please reopen the discussion.');return;}
     quoteOpsInFlight.add(opKey);
     const btns=[...box.querySelectorAll('[data-q-accept],[data-q-changes],[data-q-decline]')];
     btns.forEach(b=>b.disabled=true);
@@ -1788,9 +1867,9 @@ function bindQuotePanel(box,ctx,e){
           error=new Error('This quotation is no longer current. Please refresh.');
       }
       if(!isCurrentAuthContext(rctx)||openThreadId!==e.id)return;
-      if(error){alert('Quotation: '+error.message);return;}
+      if(error){inlineNotice('Quotation: '+error.message);return;}
       openThread(e,{showQuotation:true});
-    }catch(err){if(isCurrentAuthContext(rctx))alert('Quotation: '+errText(err));}
+    }catch(err){if(isCurrentAuthContext(rctx))inlineNotice('Quotation: '+errText(err));}
     finally{quoteOpsInFlight.delete(opKey);
       btns.forEach(b=>{if(document.contains(b))b.disabled=false;});
       if(btn&&document.contains(btn))
@@ -1952,12 +2031,12 @@ async function openThread(e,opts){
   const statusBtn=$('tmDecline')||$('tmWithdraw');
   if(statusBtn)statusBtn.onclick=async()=>{
     const next=ctx.uid===e.creator_id?'declined':'withdrawn';
-    if(!confirm('Mark this discussion as '+next+'?'))return;
-    if(!isCurrentAuthContext(ctx)||openThreadId!==e.id){alert('Account changed — status not updated.');return}
+    if(!await inlineConfirm(statusBtn,'Mark this discussion as '+next+'?','Mark '+next))return;
+    if(!isCurrentAuthContext(ctx)||openThreadId!==e.id){inlineNotice('Account changed — status not updated.');return}
     const {data:rows,error}=await sb.from('enquiries')
       .update({discussion_status:next}).eq('id',e.id).select('id,discussion_status');
     if(!isCurrentAuthContext(ctx))return;
-    if(error||!rows||!rows.length){alert('Could not update status: '+errText(error));return}
+    if(error||!rows||!rows.length){inlineNotice('Could not update status: '+errText(error));return}
     loadEnquiries();
   };
   const send=$('tmSend');if(!send)return;
@@ -2668,13 +2747,15 @@ function bindWorkspace(box,ctx,e,ws){
     }finally{wsOpsInFlight.delete(opKey);submit.disabled=false;}
   };
 
-  // Phase 3F closure actions: DB RPCs enforce role/state; confirm first
+  // Phase 3F closure actions: DB RPCs enforce role/state; inline confirm first
   // for terminal transitions; form text kept on failure.
-  const closureAction=async(key,statusId,confirmText,rpcName,args)=>{
+  const closureAction=async(key,statusId,confirmText,rpcName,args,anchor,confirmLabel)=>{
     const actx=captureAuthContext(false),st=statusId?$(statusId):null;
     if(!actx||actx.uid!==ctx.uid||openThreadId!==e.id){
       if(st)st.textContent='Account changed — action not taken.';return;}
-    if(confirmText&&!confirm(confirmText))return;
+    if(confirmText&&!await inlineConfirm(anchor,confirmText,confirmLabel))return;
+    if(!isCurrentAuthContext(actx)||openThreadId!==e.id){
+      if(st)st.textContent='Account changed — action not taken.';return;}
     const opKey=key+':'+actx.uid+':'+e.id;
     if(wsOpsInFlight.has(opKey))return;
     wsOpsInFlight.add(opKey);if(st)st.textContent='Saving…';
@@ -2692,7 +2773,8 @@ function bindWorkspace(box,ctx,e,ws){
   if(completeBtn)completeBtn.onclick=()=>closureAction('complete','ws-complete-status',
     'Confirm project completion? The project becomes a read-only record for both participants. No payment is collected or released.',
     'complete_project',{p_enquiry_id:e.id,
-      p_note:($('ws-complete-note')?$('ws-complete-note').value.trim():'')||null});
+      p_note:($('ws-complete-note')?$('ws-complete-note').value.trim():'')||null},
+    completeBtn,'Yes, Complete Project');
   const cancelReq=$('wsCancelRequest');
   if(cancelReq)cancelReq.onclick=()=>{
     const reason=$('ws-cancel-reason')?$('ws-cancel-reason').value.trim():'';
@@ -2700,18 +2782,21 @@ function bindWorkspace(box,ctx,e,ws){
     if(!reason){if(st)st.textContent='A written cancellation reason is required.';return;}
     closureAction('cancel-request','ws-cancel-status',
       'Request cancellation? The other participant must acknowledge before it takes effect. Delivery and review pause while pending.',
-      'request_cancellation',{p_enquiry_id:e.id,p_reason:reason});
+      'request_cancellation',{p_enquiry_id:e.id,p_reason:reason},
+      cancelReq,'Yes, Request Cancellation');
   };
   const cancelAccept=$('wsCancelAccept');
   if(cancelAccept)cancelAccept.onclick=()=>closureAction('cancel-respond','ws-cancel-status',
     'Acknowledge cancellation? The project becomes a read-only cancelled record. No refund or settlement is performed.',
     'respond_cancellation',{p_enquiry_id:e.id,p_accept:true,
-      p_note:($('ws-cancel-note')?$('ws-cancel-note').value.trim():'')||null});
+      p_note:($('ws-cancel-note')?$('ws-cancel-note').value.trim():'')||null},
+    cancelAccept,'Yes, Acknowledge Cancellation');
   const cancelDecline=$('wsCancelDecline');
   if(cancelDecline)cancelDecline.onclick=()=>closureAction('cancel-respond','ws-cancel-status',
     'Decline cancellation and continue the project?',
     'respond_cancellation',{p_enquiry_id:e.id,p_accept:false,
-      p_note:($('ws-cancel-note')?$('ws-cancel-note').value.trim():'')||null});
+      p_note:($('ws-cancel-note')?$('ws-cancel-note').value.trim():'')||null},
+    cancelDecline,'Yes, Continue Project');
   const issueBtn=$('wsIssueReport');
   if(issueBtn)issueBtn.onclick=()=>{
     const reason=$('ws-issue-reason')?$('ws-issue-reason').value.trim():'';
@@ -2722,7 +2807,7 @@ function bindWorkspace(box,ctx,e,ws){
       if(st)st.textContent='Evidence link must be a valid https link.';return;}
     closureAction('issue-report','ws-issue-status',null,'report_project_issue',
       {p_enquiry_id:e.id,p_category:$('ws-issue-category').value,
-       p_reason:reason,p_evidence_url:evidence||null});
+       p_reason:reason,p_evidence_url:evidence||null},issueBtn);
   };
   box.querySelectorAll('[data-issue-resolve],[data-issue-withdraw]').forEach(el=>{
     el.onclick=()=>{
@@ -2732,7 +2817,8 @@ function bindWorkspace(box,ctx,e,ws){
       closureAction('issue-'+action,'ws-issue-status-'+id,
         action==='resolved'?'Mark this project issue resolved?':'Withdraw your issue report?',
         'resolve_project_issue',{p_issue_id:id,p_action:action,
-          p_note:(noteEl?noteEl.value.trim():'')||null});
+          p_note:(noteEl?noteEl.value.trim():'')||null},
+        el,action==='resolved'?'Yes, Mark Resolved':'Yes, Withdraw Report');
     };
   });
   const feedbackBtn=$('wsFeedbackBtn');
@@ -2741,7 +2827,7 @@ function bindWorkspace(box,ctx,e,ws){
     const st=$('ws-feedback-status');
     if(!text){if(st)st.textContent='Write your private feedback first.';return;}
     closureAction('feedback','ws-feedback-status',null,'submit_project_feedback',
-      {p_enquiry_id:e.id,p_feedback:text});
+      {p_enquiry_id:e.id,p_feedback:text},feedbackBtn);
   };
 
   const noteBtn=$('wsNoteBtn');
